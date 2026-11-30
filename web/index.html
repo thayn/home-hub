@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home hub</title>
+<style>
+  /* Kept framework-free and light: the kitchen panel has 2 GB RAM. */
+  body { margin: 0; background: #F2F4F6; color: #18212B;
+         font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 56px; box-sizing: border-box;
+         display: flex; flex-direction: column; gap: 32px; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; }
+  .date { font-size: 26px; font-weight: 600; color: #4B5563; }
+  .clock { font-size: 96px; font-weight: 700; line-height: .9; letter-spacing: -2px; }
+  .card { background: #fff; border-radius: 28px; padding: 36px 40px; }
+  h2 { margin: 0 0 8px; font-size: 32px; }
+  .event { display: flex; gap: 24px; align-items: center; padding: 14px 0;
+           border-top: 1px solid #E5E7EB; }
+  .time { width: 120px; font-size: 26px; font-weight: 700; color: #374151; }
+  .title { font-size: 28px; font-weight: 600; }
+  .muted { font-size: 22px; color: #4B5563; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="date" id="date"></div>
+    <div class="clock" id="clock"></div>
+  </header>
+  <section class="card">
+    <h2>Today</h2>
+    <div id="events"><p class="muted">Loading…</p></div>
+  </section>
+</main>
+<script>
+  const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+  function tick() {
+    const now = new Date();
+    document.getElementById('clock').textContent =
+      now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, '');
+    document.getElementById('date').textContent =
+      now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  }
+
+  async function loadToday() {
+    const box = document.getElementById('events');
+    try {
+      const r = await fetch('/api/today');
+      if (!r.ok) throw new Error(await r.text());
+      const { events } = await r.json();
+      box.replaceChildren();
+      if (!events.length) {
+        box.innerHTML = '<p class="muted">Nothing on the calendar today.</p>';
+        return;
+      }
+      for (const e of events) {
+        const row = document.createElement('div');
+        row.className = 'event';
+        const t = document.createElement('div');
+        t.className = 'time';
+        t.textContent = e.all_day ? 'All day' : fmtTime(e.start);
+        const title = document.createElement('div');
+        title.className = 'title';
+        title.textContent = e.title;   // textContent: event text is untrusted
+        row.append(t, title);
+        box.append(row);
+      }
+    } catch (err) {
+      box.innerHTML = '<p class="muted">Couldn’t reach the hub service.</p>';
+      console.error(err);
+    }
+  }
+
+  tick(); setInterval(tick, 10_000);
+  loadToday(); setInterval(loadToday, 5 * 60_000);
+</script>
+</body>
+</html>

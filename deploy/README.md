@@ -1,0 +1,63 @@
+# Deploying on the mini PC (Proxmox)
+
+The service runs in its own Debian LXC container, next to the Home Assistant VM.
+
+## 1. Create the container
+
+In Proxmox: **Create CT**
+
+- Template: Debian 12 (download it under *local → CT Templates* if needed)
+- Hostname: `home-hub`
+- Disk 8 GB · 2 cores · 1024 MB RAM (raise later for Whisper/agents)
+- Network: DHCP, then reserve its address on the router — the panel points at it
+- Unprivileged: yes
+
+## 2. Install
+
+```bash
+apt update && apt install -y python3 python3-venv git
+adduser --disabled-password --gecos "" hub
+su - hub
+git clone https://github.com/thayn/home-hub.git
+cd home-hub
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e .
+cp .env.example .env && nano .env      # HA_URL, HA_TOKEN, HA_CALENDARS
+```
+
+Create the HA token in Home Assistant → your profile → **Security** →
+*Long-lived access tokens*. Type it into `.env` on the container; never paste it
+into chat, docs or commits.
+
+## 3. Run as a service
+
+`/etc/systemd/system/home-hub.service` (as root):
+
+```ini
+[Unit]
+Description=home-hub service
+After=network-online.target
+
+[Service]
+User=hub
+WorkingDirectory=/home/hub/home-hub
+ExecStart=/home/hub/home-hub/.venv/bin/uvicorn home_hub.main:app --host 0.0.0.0 --port 8000
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl daemon-reload && systemctl enable --now home-hub
+curl http://localhost:8000/api/health
+```
+
+## 4. Point the panel at it
+
+Fully Kiosk → Start URL → `http://<container-ip>:8000/`
+
+## Backups
+
+The SQLite database (coming with chores) will be the only copy of points and
+money balances: include the container in a nightly Proxmox backup job.

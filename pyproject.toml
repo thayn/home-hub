@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "home-hub"
+version = "0.1.0"
+description = "Family home-management hub service"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "httpx>=0.27",
+    "pydantic-settings>=2.2",
+]
+
+[project.optional-dependencies]
+agents = ["anthropic>=0.40"]
+dev = ["pytest>=8", "respx>=0.21", "ruff>=0.5"]
+
+[tool.setuptools.packages.find]
+where = ["service"]
+
+[tool.pytest.ini_options]
+pythonpath = ["service"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
