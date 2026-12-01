@@ -17,5 +17,6 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
 6. [ ] First agent loop: typed "what's on today?" → calendar tool → answer
 7. [ ] List agent: "add stuff for tacos to Costco"
 8. [ ] Chores engine (deterministic): assignments, balanced sharing, pool,
-       approvals, points/money ledger
+       approvals, points/money ledger; pool (extra/money chores) locked
+       until the kid's assigned chores for the day are checked off
 9. [ ] Voice: Whisper benchmark on the mini PC, then mic in the UI
