@@ -13,8 +13,8 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
 3. [x] Family domain model v0: people, groups, calendars + coverage, #hashtag
        attribution (`household.toml`; DB arrives with manual tags/chores)
 4. [x] Home screen from the mockup: avatar row, today, next few days
-5. [ ] Lists: AnyList via HA to-do entities, allowlisted (Grocery, Costco,
-       Walmart, Cash-n-Carry), Grocery default
+5. [x] Lists: HA to-do entities (AnyList etc.), allowlisted in household.toml
+       (Grocery, Costco, Walmart, Cash-n-Carry), Grocery default; Shopping card
 6. [ ] First agent loop: typed "what's on today?" → calendar tool → answer
 7. [ ] List agent: "add stuff for tacos to Costco"
 8. [ ] Chores engine (deterministic): assignments, balanced sharing, pool,

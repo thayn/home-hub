@@ -33,3 +33,31 @@ class HomeAssistant:
         )
         r.raise_for_status()
         return r.json()
+
+    # --- To-do lists (AnyList, Bring!, HA shopping list … all appear as todo.*) ---
+
+    async def _service(self, domain: str, service: str, data: dict, *, response: bool = False):
+        path = f"/api/services/{domain}/{service}"
+        r = await self._client.post(path + ("?return_response" if response else ""), json=data)
+        r.raise_for_status()
+        return r.json()
+
+    async def todo_items(self, entity_id: str) -> list[dict]:
+        body = await self._service(
+            "todo",
+            "get_items",
+            {"entity_id": entity_id, "status": ["needs_action", "completed"]},
+            response=True,
+        )
+        return body.get("service_response", {}).get(entity_id, {}).get("items", [])
+
+    async def todo_add(self, entity_id: str, name: str) -> None:
+        await self._service("todo", "add_item", {"entity_id": entity_id, "item": name})
+
+    async def todo_set_done(self, entity_id: str, uid: str, done: bool) -> None:
+        await self._service(
+            "todo",
+            "update_item",
+            {"entity_id": entity_id, "item": uid,
+             "status": "completed" if done else "needs_action"},
+        )

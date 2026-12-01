@@ -1,4 +1,4 @@
-"""Family domain model v0: people, groups, calendars, and event attribution.
+"""Family domain model v0: people, groups, calendars, shopping lists, attribution.
 
 Loaded from `household.toml` (git-ignored; see `household.example.toml`).
 Attribution is deterministic and stateless:
@@ -37,12 +37,21 @@ class Calendar:
     visibility: str = "family"  # family | parents | private | busy-only
 
 
+@dataclass(frozen=True)
+class ShoppingList:
+    id: str  # url-safe slug of the name
+    name: str
+    entity_id: str
+    default: bool = False
+
+
 @dataclass
 class Household:
     family_name: str
     people: dict[str, Person]
     groups: dict[str, tuple[str, ...]]
     calendars: dict[str, Calendar]
+    lists: dict[str, ShoppingList] = field(default_factory=dict)
     tags: dict[str, tuple[str, ...]] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -106,4 +115,12 @@ def load_household(path: str | Path) -> Household:
         calendars[c["entity_id"]] = Calendar(
             c["entity_id"], c.get("name", c["entity_id"]), covers, c.get("visibility", "family")
         )
-    return Household(data.get("family_name", "Family"), people, groups, calendars)
+    lists: dict[str, ShoppingList] = {}
+    for item in data.get("lists", []):
+        lid = re.sub(r"[^a-z0-9]+", "-", item["name"].lower()).strip("-")
+        if lid in lists:
+            raise ValueError(f"duplicate list name {item['name']!r}")
+        lists[lid] = ShoppingList(lid, item["name"], item["entity_id"], bool(item.get("default")))
+    if sum(sl.default for sl in lists.values()) > 1:
+        raise ValueError("only one list can be the default")
+    return Household(data.get("family_name", "Family"), people, groups, calendars, lists)
