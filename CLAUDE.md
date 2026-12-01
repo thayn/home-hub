@@ -15,6 +15,8 @@ for the roadmap.
 - **The kitchen panel has 2 GB RAM.** `web/` stays framework-free: plain HTML,
   CSS and small vanilla JS. Use `textContent`, never `innerHTML`, for any text
   that comes from calendars, lists or users.
+- **Family details** (names, calendars) live in `household.toml` (git-ignored);
+  `household.example.toml` uses placeholder names and is what tests load.
 - **Secrets** live only in `.env` (git-ignored). Never commit tokens or keys,
   and never write them into docs or tests.
 - **Privacy:** only allowlisted AnyList lists ever reach the hub; excluded lists

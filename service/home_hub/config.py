@@ -8,13 +8,9 @@ class Settings(BaseSettings):
 
     ha_url: str = "http://192.168.68.54"
     ha_token: str = ""
-    ha_calendars: str = ""  # comma-separated calendar entity IDs
+    household_file: str = "household.toml"  # people, groups, calendars (git-ignored)
     tz: str = "America/Los_Angeles"
     anthropic_api_key: str = ""
-
-    @property
-    def calendar_ids(self) -> list[str]:
-        return [c.strip() for c in self.ha_calendars.split(",") if c.strip()]
 
 
 @lru_cache

@@ -1,5 +1,6 @@
-# Secrets — never commit
+# Secrets and family details — never commit
 .env
+household.toml
 *.env
 !.env.example
 

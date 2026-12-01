@@ -2,39 +2,98 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Lay out at 1080 CSS px and let the panel scale it to its real width. -->
+<meta name="viewport" content="width=1080, user-scalable=no">
 <title>Home hub</title>
 <style>
-  /* Kept framework-free and light: the kitchen panel has 2 GB RAM. */
+  /* Framework-free on purpose: the kitchen panel has 2 GB RAM. */
+  * { box-sizing: border-box; }
   body { margin: 0; background: #F2F4F6; color: #18212B;
-         font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 1080px; margin: 0 auto; padding: 56px; box-sizing: border-box;
-         display: flex; flex-direction: column; gap: 32px; }
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { width: 1080px; min-height: 100vh; margin: 0 auto; padding: 56px 56px 48px;
+         display: flex; flex-direction: column; gap: 28px; }
   header { display: flex; justify-content: space-between; align-items: flex-end; }
   .date { font-size: 26px; font-weight: 600; color: #4B5563; }
+  .greet { font-size: 44px; font-weight: 800; letter-spacing: -.5px; margin-top: 4px; }
   .clock { font-size: 96px; font-weight: 700; line-height: .9; letter-spacing: -2px; }
-  .card { background: #fff; border-radius: 28px; padding: 36px 40px; }
-  h2 { margin: 0 0 8px; font-size: 32px; }
-  .event { display: flex; gap: 24px; align-items: center; padding: 14px 0;
+
+  .people { display: flex; gap: 16px; }
+  .person { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 10px;
+            padding: 14px 0; border-radius: 24px; border: 3px solid transparent;
+            background: transparent; font: inherit; color: inherit; cursor: pointer; }
+  .person[aria-pressed="true"] { background: #fff; }
+  .avatar { width: 88px; height: 88px; border-radius: 50%; color: #fff; display: flex;
+            align-items: center; justify-content: center; font-size: 38px; font-weight: 700; }
+  .pname { font-size: 22px; font-weight: 600; }
+
+  .card { background: #fff; border-radius: 28px; padding: 32px 40px; }
+  .card h2 { margin: 0 0 8px; font-size: 32px; font-weight: 800;
+             display: flex; justify-content: space-between; align-items: baseline; }
+  .card h2 small { font-size: 22px; font-weight: 500; color: #4B5563; }
+  .event { display: flex; align-items: center; gap: 24px; padding: 12px 0;
            border-top: 1px solid #E5E7EB; }
-  .time { width: 120px; font-size: 26px; font-weight: 700; color: #374151; }
+  .time { width: 128px; flex: none; font-size: 26px; font-weight: 700; color: #374151; }
+  .bar { width: 8px; align-self: stretch; border-radius: 4px; flex: none; }
+  .what { flex: 1; min-width: 0; }
   .title { font-size: 28px; font-weight: 600; }
-  .muted { font-size: 22px; color: #4B5563; }
+  .who { font-size: 20px; color: #4B5563; margin-top: 2px; }
+  .muted { font-size: 22px; color: #4B5563; margin: 12px 0 0; }
+
+  .day { margin-top: 18px; }
+  .dlabel { font-size: 18px; font-weight: 700; letter-spacing: 1px; color: #4B5563;
+            text-transform: uppercase; margin-bottom: 6px; }
+  .mini { display: flex; align-items: center; gap: 14px; font-size: 24px; padding: 6px 0; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+  .mtime { width: 96px; flex: none; font-weight: 600; color: #374151; }
+  .offline { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+             background: #18212B; color: #fff; padding: 10px 20px; border-radius: 20px;
+             font-size: 20px; display: none; }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <div class="date" id="date"></div>
+    <div>
+      <div class="date" id="date"></div>
+      <div class="greet" id="greet"></div>
+    </div>
     <div class="clock" id="clock"></div>
   </header>
+
+  <nav class="people" id="people" aria-label="Show events for"></nav>
+
   <section class="card">
-    <h2>Today</h2>
-    <div id="events"><p class="muted">Loading…</p></div>
+    <h2>Today <small id="count"></small></h2>
+    <div id="today"><p class="muted">Loading…</p></div>
+  </section>
+
+  <section class="card">
+    <h2>Next few days</h2>
+    <div id="upcoming"></div>
   </section>
 </main>
+<div class="offline" id="offline">Can’t reach the hub service — retrying</div>
+
 <script>
+  // All calendar text is untrusted: build DOM nodes and use textContent only.
+  const FAMILY_COLOR = '#475569';
+  const RESET_MS = 2 * 60 * 1000;           // picker returns to Family after inactivity
+  let household = { family_name: 'Family', people: [] };
+  let days = [];
+  let active = 'family';
+  let resetTimer = null;
+
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+  const byId = (id) => household.people.find((p) => p.id === id);
+  const colorOf = (ids) => (ids.length ? (byId(ids[0]) || {}).color || FAMILY_COLOR : FAMILY_COLOR);
+  const whoOf = (ids) => (ids.length ? ids.map((i) => (byId(i) || { name: i }).name).join(', ') : 'Family');
   const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const visible = (e) => active === 'family' || e.people.length === 0 || e.people.includes(active);
 
   function tick() {
     const now = new Date();
@@ -42,39 +101,89 @@
       now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, '');
     document.getElementById('date').textContent =
       now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    const h = now.getHours();
+    const part = h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening';
+    const who = active === 'family' ? household.family_name + ' family' : (byId(active) || {}).name;
+    document.getElementById('greet').textContent = `Good ${part}, ${who}`;
   }
 
-  async function loadToday() {
-    const box = document.getElementById('events');
+  function pick(id) {
+    active = id;
+    clearTimeout(resetTimer);
+    if (id !== 'family') resetTimer = setTimeout(() => pick('family'), RESET_MS);
+    renderPeople(); renderDays(); tick();
+  }
+
+  function renderPeople() {
+    const nav = document.getElementById('people');
+    nav.replaceChildren();
+    const roster = [...household.people, { id: 'family', name: 'Family', color: FAMILY_COLOR }];
+    for (const p of roster) {
+      const b = el('button', 'person');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(active === p.id));
+      if (active === p.id) b.style.borderColor = p.color;
+      const a = el('span', 'avatar', p.id === 'family' ? 'All' : p.name[0]);
+      a.style.background = p.color;
+      if (p.id === 'family') a.style.fontSize = '28px';
+      b.append(a, el('span', 'pname', p.name));
+      b.addEventListener('click', () => pick(p.id));
+      nav.append(b);
+    }
+  }
+
+  function renderDays() {
+    const today = document.getElementById('today');
+    const up = document.getElementById('upcoming');
+    today.replaceChildren(); up.replaceChildren();
+    if (!days.length) return;
+
+    const evs = days[0].events.filter(visible);
+    document.getElementById('count').textContent = evs.length === 1 ? '1 event' : `${evs.length} events`;
+    if (!evs.length) today.append(el('p', 'muted', 'Nothing on the calendar today.'));
+    for (const e of evs) {
+      const row = el('div', 'event');
+      const bar = el('div', 'bar'); bar.style.background = colorOf(e.people);
+      const what = el('div', 'what');
+      what.append(el('div', 'title', e.title), el('div', 'who', whoOf(e.people)));
+      row.append(el('div', 'time', e.all_day ? 'All day' : fmtTime(e.start)), bar, what);
+      today.append(row);
+    }
+
+    for (const d of days.slice(1)) {
+      const box = el('div', 'day');
+      const date = new Date(d.date + 'T12:00:00');
+      box.append(el('div', 'dlabel',
+        date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })));
+      const list = d.events.filter(visible);
+      if (!list.length) box.append(el('div', 'mini', 'Nothing yet'));
+      for (const e of list) {
+        const m = el('div', 'mini');
+        const dot = el('span', 'dot'); dot.style.background = colorOf(e.people);
+        m.append(dot, el('span', 'mtime', e.all_day ? 'All day' : fmtTime(e.start)), el('span', '', e.title));
+        box.append(m);
+      }
+      up.append(box);
+    }
+  }
+
+  async function load() {
+    const off = document.getElementById('offline');
     try {
-      const r = await fetch('/api/today');
-      if (!r.ok) throw new Error(await r.text());
-      const { events } = await r.json();
-      box.replaceChildren();
-      if (!events.length) {
-        box.innerHTML = '<p class="muted">Nothing on the calendar today.</p>';
-        return;
-      }
-      for (const e of events) {
-        const row = document.createElement('div');
-        row.className = 'event';
-        const t = document.createElement('div');
-        t.className = 'time';
-        t.textContent = e.all_day ? 'All day' : fmtTime(e.start);
-        const title = document.createElement('div');
-        title.className = 'title';
-        title.textContent = e.title;   // textContent: event text is untrusted
-        row.append(t, title);
-        box.append(row);
-      }
+      const [h, a] = await Promise.all([fetch('/api/household'), fetch('/api/agenda?days=4')]);
+      if (!h.ok || !a.ok) throw new Error('bad response');
+      household = await h.json();
+      days = (await a.json()).days;
+      off.style.display = 'none';
+      renderPeople(); renderDays(); tick();
     } catch (err) {
-      box.innerHTML = '<p class="muted">Couldn’t reach the hub service.</p>';
+      off.style.display = 'block';
       console.error(err);
     }
   }
 
-  tick(); setInterval(tick, 10_000);
-  loadToday(); setInterval(loadToday, 5 * 60_000);
+  tick(); setInterval(tick, 10000);
+  load(); setInterval(load, 5 * 60 * 1000);
 </script>
 </body>
 </html>
