@@ -38,7 +38,8 @@ git clone git@github.com:thayn/home-hub.git
 cd home-hub
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e .
-cp .env.example .env && nano .env      # HA_TOKEN, check HA_URL / HA_CALENDARS
+cp .env.example .env && nano .env      # HA_TOKEN, check HA_URL
+cp household.example.toml household.toml && nano household.toml   # family, calendars
 ```
 
 Create the HA token in Home Assistant → your profile → **Security** →
@@ -79,6 +80,14 @@ curl http://localhost:8000/api/health
 ## 4. Point the panel at it
 
 Fully Kiosk → Start URL → `http://<container-ip>:8000/`
+
+## Updating
+
+```bash
+# Proxmox → node hub → Shell → pct enter 100
+su - hub -c 'cd home-hub && git pull && .venv/bin/pip install -q -e .'
+systemctl restart home-hub
+```
 
 ## Backups
 

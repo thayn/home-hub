@@ -1,15 +1,19 @@
+from pathlib import Path
+
 import httpx
 import respx
 from fastapi.testclient import TestClient
 from home_hub import config
 
 HA = "http://ha.test:8123"
+EXAMPLE = Path(__file__).resolve().parents[1] / "household.example.toml"
+CAL = "calendar.dad_hotmail_calendar"
 
 
 def make_client(monkeypatch) -> TestClient:
     monkeypatch.setenv("HA_URL", HA)
     monkeypatch.setenv("HA_TOKEN", "test-token")
-    monkeypatch.setenv("HA_CALENDARS", "calendar.family")
+    monkeypatch.setenv("HOUSEHOLD_FILE", str(EXAMPLE))
     config.get_settings.cache_clear()
     from home_hub.main import app
 
@@ -23,23 +27,34 @@ def test_health_reports_ha(monkeypatch):
         assert c.get("/api/health").json() == {"ok": True, "home_assistant": True}
 
 
+def test_household_lists_people(monkeypatch):
+    with make_client(monkeypatch) as c:
+        body = c.get("/api/household").json()
+    assert body["family_name"] == "Example"
+    assert [p["id"] for p in body["people"]] == ["dad", "mom", "alex", "sam"]
+    assert body["people"][0]["color"] == "#2563EB"
+
+
 @respx.mock
-def test_today_sorts_all_day_first(monkeypatch):
-    respx.get(f"{HA}/api/calendars/calendar.family").mock(
+def test_agenda_shape(monkeypatch):
+    respx.get(f"{HA}/api/calendars/{CAL}").mock(
         return_value=httpx.Response(
             200,
-            json=[
-                {"summary": "Soccer #oakley", "start": {"dateTime": "2026-11-30T16:30:00-08:00"},
-                 "end": {"dateTime": "2026-11-30T17:45:00-08:00"}},
-                {"summary": "No school", "start": {"date": "2026-11-30"},
-                 "end": {"date": "2026-12-01"}},
-            ],
+            json=[{"summary": "Dinner #all", "start": {"date": "2099-01-01"},
+                   "end": {"date": "2099-01-02"}}],
         )
     )
     with make_client(monkeypatch) as c:
-        events = c.get("/api/today").json()["events"]
-    assert [e["title"] for e in events] == ["No school", "Soccer #oakley"]
-    assert events[0]["all_day"] is True
+        body = c.get("/api/agenda?days=3").json()
+    assert len(body["days"]) == 3
+    assert all("events" in d for d in body["days"])
+
+
+@respx.mock
+def test_agenda_ha_error_is_502(monkeypatch):
+    respx.get(f"{HA}/api/calendars/{CAL}").mock(return_value=httpx.Response(401))
+    with make_client(monkeypatch) as c:
+        assert c.get("/api/agenda").status_code == 502
 
 
 def test_ui_is_served(monkeypatch):

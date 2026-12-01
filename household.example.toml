@@ -1,0 +1,44 @@
+# Copy to household.toml (git-ignored) and edit. Family details stay off GitHub.
+#
+# Every person `id` and group name becomes a hashtag: put #<id> in a calendar
+# event's title or description to attribute it (case-insensitive, any combo).
+
+family_name = "Example"
+
+[[people]]
+id = "dad"
+name = "Dad"
+role = "parent"
+color = "#2563EB"
+
+[[people]]
+id = "mom"
+name = "Mom"
+role = "parent"
+color = "#C2410C"
+
+[[people]]
+id = "alex"
+name = "Alex"
+role = "child"
+color = "#7C3AED"
+
+[[people]]
+id = "sam"
+name = "Sam"
+role = "child"
+color = "#0F766E"
+
+[groups]
+kids = ["alex", "sam"]
+all = ["dad", "mom", "alex", "sam"]
+
+# One entry per HA calendar entity to show.
+# covers: whose events live here. A calendar covering exactly one person
+#         attributes its untagged events to them; otherwise untagged = family.
+# visibility: family | parents | private (never shown) | busy-only (title hidden)
+[[calendars]]
+entity_id = "calendar.dad_hotmail_calendar"
+name = "Dad — Hotmail"
+covers = ["dad"]
+visibility = "family"

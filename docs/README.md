@@ -10,8 +10,9 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
 
 1. [x] Repo scaffold: FastAPI app, HA client, `/api/today`, static UI
 2. [ ] Deploy to a Proxmox LXC; panel's Fully Kiosk points at it
-3. [ ] Family domain model v0 (SQLite): people, calendars, event tags (#hashtags)
-4. [ ] Home screen from the mockup: avatar row, today, next few days
+3. [x] Family domain model v0: people, groups, calendars + coverage, #hashtag
+       attribution (`household.toml`; DB arrives with manual tags/chores)
+4. [x] Home screen from the mockup: avatar row, today, next few days
 5. [ ] Lists: AnyList via HA to-do entities, allowlisted (Grocery, Costco,
        Walmart, Cash-n-Carry), Grocery default
 6. [ ] First agent loop: typed "what's on today?" → calendar tool → answer
