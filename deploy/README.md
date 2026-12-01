@@ -10,26 +10,49 @@ In Proxmox: **Create CT**
 - Hostname: `home-hub`
 - Disk 8 GB · 2 cores · 1024 MB RAM (raise later for Whisper/agents)
 - Network: DHCP, then reserve its address on the router — the panel points at it
+  (currently `192.168.68.88`, CT 100 on node `hub`)
 - Unprivileged: yes
 
 ## 2. Install
 
+As root:
+
 ```bash
-apt update && apt install -y python3 python3-venv git
+apt update && apt install -y python3 python3-venv git openssh-client
 adduser --disabled-password --gecos "" hub
 su - hub
-git clone https://github.com/thayn/home-hub.git
+```
+
+As `hub` — the repo is private, so give the container a **read-only deploy key**:
+
+```bash
+ssh-keygen -t ed25519 -C "home-hub container" -f ~/.ssh/id_ed25519 -N ""
+cat ~/.ssh/id_ed25519.pub
+```
+
+Add that public key on GitHub → repo **Settings → Deploy keys** (write access
+off). Tip: Proxmox's **xterm.js** console supports copy/paste; noVNC doesn't.
+
+```bash
+git clone git@github.com:thayn/home-hub.git
 cd home-hub
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e .
-cp .env.example .env && nano .env      # HA_URL, HA_TOKEN, HA_CALENDARS
+cp .env.example .env && nano .env      # HA_TOKEN, check HA_URL / HA_CALENDARS
 ```
 
 Create the HA token in Home Assistant → your profile → **Security** →
 *Long-lived access tokens*. Type it into `.env` on the container; never paste it
 into chat, docs or commits.
 
-## 3. Run as a service
+## 3. Test, then run as a service
+
+```bash
+uvicorn home_hub.main:app --host 0.0.0.0 --port 8000
+# browse to http://<container-ip>:8000/api/health → "home_assistant": true
+```
+
+Ctrl+C, then install the systemd unit:
 
 `/etc/systemd/system/home-hub.service` (as root):
 
