@@ -16,7 +16,7 @@ DAD_CAL = "calendar.dad_hotmail_calendar"
 def hh(tmp_path):
     text = EXAMPLE.read_text() + (
         '\n[[calendars]]\nentity_id = "calendar.family"\nname = "Family"\n'
-        'covers = ["dad", "mom", "alex", "sam"]\n'
+        'covers = ["all"]\n'
         '\n[[calendars]]\nentity_id = "calendar.secret"\ncovers = ["mom"]\nvisibility = "private"\n'
         '\n[[calendars]]\nentity_id = "calendar.work"\ncovers = ["dad"]\nvisibility = "busy-only"\n'
     )
@@ -97,3 +97,7 @@ def test_private_hidden_busy_only_masked(hh):
     events = build_agenda(raw, hh, date(2026, 12, 1), 1, TZ)[0]["events"]
     assert [e["title"] for e in events] == ["Busy"]
     assert events[0]["location"] == ""
+
+
+def test_covers_accepts_groups(hh):
+    assert hh.calendars[FAMILY_CAL].covers == ("dad", "mom", "alex", "sam")

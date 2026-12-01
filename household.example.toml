@@ -34,7 +34,8 @@ kids = ["alex", "sam"]
 all = ["dad", "mom", "alex", "sam"]
 
 # One entry per HA calendar entity to show.
-# covers: whose events live here. A calendar covering exactly one person
+# covers: whose events live here — people or group names (e.g. ["all"]).
+#         A calendar covering exactly one person
 #         attributes its untagged events to them; otherwise untagged = family.
 # visibility: family | parents | private (never shown) | busy-only (title hidden)
 [[calendars]]

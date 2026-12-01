@@ -95,8 +95,12 @@ def load_household(path: str | Path) -> Household:
             raise ValueError(f"group {gid!r} names unknown people: {unknown}")
     calendars = {}
     for c in data.get("calendars", []):
-        covers = tuple(x.lower() for x in c.get("covers", []))
-        unknown = [x for x in covers if x not in people]
+        covers_raw: list[str] = []
+        for x in (x.lower() for x in c.get("covers", [])):
+            # Accept group names too ("all", "kids") and expand them.
+            covers_raw.extend(groups.get(x, (x,)))
+        covers = tuple(pid for pid in people if pid in covers_raw)
+        unknown = [x for x in covers_raw if x not in people]
         if unknown:
             raise ValueError(f"calendar {c['entity_id']!r} covers unknown people: {unknown}")
         calendars[c["entity_id"]] = Calendar(
