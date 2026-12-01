@@ -1,0 +1,22 @@
+# Docs
+
+The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
+
+- `feature-spec.md` — features, architecture, family domain model, costs, priorities
+- `kitchen-ui-notes.md` — kitchen UI decisions, chore model, voice UX
+- UI mockups (Design canvas): https://claude.ai/artifact/YRNWTJxKKJAoC445z3Vbxc
+
+## Roadmap (walking skeleton → P0)
+
+1. [x] Repo scaffold: FastAPI app, HA client, `/api/today`, static UI
+2. [ ] Deploy to a Proxmox LXC; panel's Fully Kiosk points at it
+3. [ ] Family domain model v0 (SQLite): people, calendars, event tags (#hashtags)
+4. [ ] Home screen from the mockup: avatar row, today, next few days
+5. [ ] Lists: AnyList via HA to-do entities, allowlisted (Grocery, Costco,
+       Walmart, Cash-n-Carry), Grocery default
+6. [ ] First agent loop: typed "what's on today?" → calendar tool → answer
+7. [ ] List agent: "add stuff for tacos to Costco"
+8. [ ] Chores engine (deterministic): assignments, balanced sharing, pool,
+       approvals, points/money ledger; pool (extra/money chores) locked
+       until the kid's assigned chores for the day are checked off
+9. [ ] Voice: Whisper benchmark on the mini PC, then mic in the UI
