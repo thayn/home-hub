@@ -9,7 +9,7 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
 ## Roadmap (walking skeleton → P0)
 
 1. [x] Repo scaffold: FastAPI app, HA client, `/api/today`, static UI
-2. [ ] Deploy to a Proxmox LXC; panel's Fully Kiosk points at it
+2. [x] Deploy to a Proxmox LXC; panel's Fully Kiosk points at it (survives reboot)
 3. [ ] Family domain model v0 (SQLite): people, calendars, event tags (#hashtags)
 4. [ ] Home screen from the mockup: avatar row, today, next few days
 5. [ ] Lists: AnyList via HA to-do entities, allowlisted (Grocery, Costco,
