@@ -13,6 +13,8 @@ from pydantic import BaseModel, Field
 
 from . import chores
 from .agenda import build_agenda
+from .agent import Agent, Hub
+from .agent_api import router as agent_router
 from .auth import ParentLock
 from .auth_api import router as auth_router
 from .chores_api import now_in
@@ -39,6 +41,7 @@ async def lifespan(app: FastAPI):
     conn = chores.connect(s.db_file)
     app.state.chores = chores.ChoreEngine(conn, roster, now=now_in(s.tz))
     app.state.lock = ParentLock(conn, roster.parents)
+    app.state.agent = _make_agent(s, conn) if s.anthropic_api_key else None
     yield
     await app.state.ha.close()
 
@@ -46,6 +49,36 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="home-hub", lifespan=lifespan)
 app.include_router(chores_router)
 app.include_router(auth_router)
+app.include_router(agent_router)
+
+
+def _make_agent(s, conn) -> Agent:
+    """The assistant gets the same functions the screens use — nothing more."""
+    import anthropic  # only needed when the assistant is switched on
+
+    eng = app.state.chores
+
+    async def agenda_days(start: date, days: int) -> list[dict]:
+        return (await agenda(days=days, start_day=start))["days"]
+
+    async def all_lists() -> list[dict]:
+        return (await lists())["lists"]
+
+    async def items_of(list_id: str) -> list[dict]:
+        return (await list_items(list_id))["items"]
+
+    async def add_items(list_id: str, names: list[str]) -> None:
+        for n in names:
+            await add_item(list_id, NewItem(name=n))
+
+    def kid_day(person: str) -> dict:
+        eng.refresh(eng.today())
+        return eng.kid_day(person, eng.today())
+
+    hub = Hub(household=app.state.household, agenda=agenda_days, lists=all_lists,
+              list_items=items_of, add_items=add_items, kid_day=kid_day, now=eng.now)
+    return Agent(anthropic.AsyncAnthropic(api_key=s.anthropic_api_key), hub, db=conn,
+                 model=s.agent_model)
 
 
 @app.get("/api/health")
