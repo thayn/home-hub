@@ -17,6 +17,8 @@ for the roadmap.
   that comes from calendars, lists or users.
 - **Family details** (names, calendars) live in `household.toml` (git-ignored);
   `household.example.toml` uses placeholder names and is what tests load.
+- **Chore data** (assignments, ledger, rewards) lives in SQLite at `data/hub.sqlite`
+  (git-ignored). Tunable chore rules are constants at the top of `chores.py`.
 - **Secrets** live only in `.env` (git-ignored). Never commit tokens or keys,
   and never write them into docs or tests.
 - **Privacy:** only allowlisted AnyList lists ever reach the hub; excluded lists

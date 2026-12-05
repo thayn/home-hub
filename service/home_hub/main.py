@@ -9,7 +9,10 @@ import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
+from . import chores
 from .agenda import build_agenda
+from .chores_api import router as chores_router
+from .chores_api import today_in
 from .config import get_settings
 from .ha import HomeAssistant
 from .household import load_household
@@ -22,11 +25,20 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     app.state.household = load_household(s.household_file)
     app.state.ha = HomeAssistant(s.ha_url, s.ha_token)
+    h = app.state.household
+    roster = chores.Roster(
+        kids=tuple(p.id for p in h.people.values() if p.role == "child"),
+        parents=tuple(p.id for p in h.people.values() if p.role == "parent"),
+    )
+    if s.db_file != ":memory:":
+        Path(s.db_file).parent.mkdir(parents=True, exist_ok=True)
+    app.state.chores = chores.ChoreEngine(chores.connect(s.db_file), roster, today=today_in(s.tz))
     yield
     await app.state.ha.close()
 
 
 app = FastAPI(title="home-hub", lifespan=lifespan)
+app.include_router(chores_router)
 
 
 @app.get("/api/health")

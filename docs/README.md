@@ -17,7 +17,8 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
        Walmart, Cash-n-Carry), Grocery default
 6. [ ] First agent loop: typed "what's on today?" → calendar tool → answer
 7. [ ] List agent: "add stuff for tacos to Costco"
-8. [ ] Chores engine (deterministic): assignments, balanced sharing, pool,
-       approvals, points/money ledger; pool (extra/money chores) locked
-       until the kid's assigned chores for the day are checked off
+8. [x] Chores engine (deterministic, SQLite): fixed / shared (balanced daily
+       shuffle) / pool, one-time + recurring, pool locked until assigned chores
+       are checked off, approvals, points + money ledger, rewards; HTTP API
+   - [ ] Kid view + approvals queue + parent setup screens on the hub
 9. [ ] Voice: Whisper benchmark on the mini PC, then mic in the UI
