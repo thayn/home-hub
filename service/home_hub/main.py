@@ -146,6 +146,16 @@ async def add_item(list_id: str, body: NewItem) -> dict:
     return {"ok": True}
 
 
+@app.delete("/api/lists/{list_id}/items/{uid}")
+async def remove_item(list_id: str, uid: str) -> dict:
+    sl = _list_or_404(list_id)
+    try:
+        await app.state.ha.todo_remove(sl.entity_id, uid)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Home Assistant error for {sl.name}: {exc}") from exc
+    return {"ok": True}
+
+
 @app.patch("/api/lists/{list_id}/items/{uid}")
 async def set_item(list_id: str, uid: str, body: ItemState) -> dict:
     sl = _list_or_404(list_id)
