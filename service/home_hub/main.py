@@ -3,6 +3,7 @@
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -69,7 +70,10 @@ async def household() -> dict:
 
 
 @app.get("/api/agenda")
-async def agenda(days: int = Query(4, ge=1, le=42), start_day: date | None = Query(None, alias="start")) -> dict:
+async def agenda(
+    days: Annotated[int, Query(ge=1, le=42)] = 4,
+    start_day: Annotated[date | None, Query(alias="start")] = None,
+) -> dict:
     """Events bucketed by local day: `days` days from `start` (default today).
     42 days covers a full month grid (6 weeks)."""
     s = get_settings()
