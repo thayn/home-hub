@@ -90,6 +90,10 @@ CREATE TABLE IF NOT EXISTS rewards (
     available_to TEXT NOT NULL,        -- comma-separated person ids
     active       INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS goals (
+    person    TEXT PRIMARY KEY,
+    reward_id INTEGER NOT NULL REFERENCES rewards(id)
+);
 CREATE TABLE IF NOT EXISTS redemptions (
     id          INTEGER PRIMARY KEY,
     reward_id   INTEGER NOT NULL REFERENCES rewards(id),
@@ -462,6 +466,7 @@ class ChoreEngine:
             "pool_locked": left > 0,
             "chores_left": left,
             "balances": self.balances(person),
+            "goal": self.goal(person),
         }
 
     def approvals(self) -> dict:
@@ -602,6 +607,47 @@ class ChoreEngine:
             "INSERT INTO redemptions (reward_id, person, cost, at) VALUES (?, ?, ?, ?)",
             (reward_id, person, reward["cost"], self._stamp()),
         ).lastrowid
+
+    def set_goal(self, person: str, reward_id: int | None) -> None:
+        """The reward a kid is saving for (None clears it)."""
+        if reward_id is None:
+            self.db.execute("DELETE FROM goals WHERE person = ?", (person,))
+            return
+        if not any(r["id"] == reward_id for r in self.rewards(person)):
+            raise ChoreError("That reward isn't available.")
+        self.db.execute(
+            "INSERT INTO goals (person, reward_id) VALUES (?, ?)"
+            " ON CONFLICT(person) DO UPDATE SET reward_id = excluded.reward_id",
+            (person, reward_id),
+        )
+
+    def goal(self, person: str) -> dict | None:
+        """What the kid is saving for and how close they are.
+
+        Their chosen reward if it's still available; otherwise a suggestion: the
+        cheapest reward they can't afford yet (or the priciest, if they can
+        afford them all). `chosen` tells the page which it is."""
+        rewards = self.rewards(person)
+        if not rewards:
+            return None
+        row = self.db.execute("SELECT reward_id FROM goals WHERE person = ?", (person,)).fetchone()
+        chosen = next((r for r in rewards if row and r["id"] == row["reward_id"]), None)
+        b = self.balances(person)
+        have = b["spendable_points"]
+        if chosen is None:
+            unaffordable = [r for r in rewards if r["cost"] > have]
+            target = unaffordable[0] if unaffordable else rewards[-1]  # rewards() is sorted by cost
+        else:
+            target = chosen
+        return {
+            "reward_id": target["id"],
+            "name": target["name"],
+            "cost": target["cost"],
+            "have": have,
+            "waiting": b["pending_points"],
+            "chosen": chosen is not None,
+            "ready": have >= target["cost"],
+        }
 
     def decide_redemption(self, redemption_id: int, parent: str, approve: bool) -> None:
         self._require_parent(parent)

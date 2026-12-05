@@ -223,6 +223,19 @@ async def create_reward(body: NewReward, request: Request, token: str | None = S
     return {"id": _run(eng.add_reward, body.name, body.cost, body.available_to)}
 
 
+class Goal(BaseModel):
+    person: str
+    reward_id: int | None = None
+
+
+@router.put("/goal")
+async def set_goal(body: Goal, request: Request) -> dict:
+    """A kid picks (or clears) the reward they're saving for. No pattern needed."""
+    eng = _engine(request)
+    _run(eng.set_goal, _person(request, body.person), body.reward_id)
+    return {"goal": eng.goal(body.person)}
+
+
 @router.post("/rewards/{reward_id}/redeem", status_code=201)
 async def redeem(reward_id: int, body: Actor, request: Request) -> dict:
     eng = _engine(request)
