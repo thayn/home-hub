@@ -54,6 +54,9 @@ class HomeAssistant:
     async def todo_add(self, entity_id: str, name: str) -> None:
         await self._service("todo", "add_item", {"entity_id": entity_id, "item": name})
 
+    async def todo_remove(self, entity_id: str, uid: str) -> None:
+        await self._service("todo", "remove_item", {"entity_id": entity_id, "item": uid})
+
     async def todo_set_done(self, entity_id: str, uid: str, done: bool) -> None:
         await self._service(
             "todo",

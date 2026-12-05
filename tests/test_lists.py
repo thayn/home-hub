@@ -105,3 +105,13 @@ def test_list_overview_counts_open_and_survives_errors(monkeypatch):
         {"id": "grocery", "name": "Grocery", "default": True, "open": 1},
         {"id": "costco", "name": "Costco", "default": False, "open": None},
     ]
+
+
+@respx.mock
+def test_delete_item(monkeypatch):
+    rm = respx.post(f"{HA}/api/services/todo/remove_item").mock(return_value=httpx.Response(200, json=[]))
+    with make_client(monkeypatch) as c:
+        assert c.delete("/api/lists/grocery/items/abc").status_code == 200
+        assert c.delete("/api/lists/christmas-gifts/items/abc").status_code == 404  # allowlist
+    assert len(rm.calls) == 1
+    assert json.loads(rm.calls[0].request.content) == {"entity_id": "todo.grocery", "item": "abc"}
