@@ -5,6 +5,7 @@
 <!-- Lay out at 1080 CSS px and let the panel scale it to its real width. -->
 <meta name="viewport" content="width=1080, user-scalable=no">
 <title>Home hub</title>
+<link rel="stylesheet" href="common.css">
 <style>
   /* Framework-free on purpose: the kitchen panel has 2 GB RAM. */
   * { box-sizing: border-box; }
@@ -44,7 +45,7 @@
             text-transform: uppercase; margin-bottom: 6px; }
   .mini { display: flex; align-items: center; gap: 14px; font-size: 24px; padding: 6px 0; }
   .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
-  .mtime { width: 96px; flex: none; font-weight: 600; color: #374151; }
+  .mtime { width: 124px; flex: none; font-weight: 600; color: #374151; white-space: nowrap; }
   .shop-head { display: flex; justify-content: space-between; align-items: baseline; }
   .chips { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
   .chip { min-height: 52px; padding: 0 22px; border-radius: 26px; border: 2px solid #E5E7EB;
@@ -62,6 +63,17 @@
          display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; }
   .item.done .box { background: #0F766E; border-color: #0F766E; }
   .item.done .iname { color: #6B7280; text-decoration: line-through; }
+  .hdr-right { display: flex; flex-direction: column; align-items: flex-end; gap: 14px; }
+  .gear { width: 60px; height: 60px; border-radius: 50%; background: #fff; display: flex;
+          align-items: center; justify-content: center; color: #374151; text-decoration: none; }
+  .kidgo { display: none; align-items: center; justify-content: space-between; gap: 16px;
+           min-height: 76px; padding: 0 32px; border-radius: 28px; background: #fff; text-decoration: none;
+           color: #18212B; font-size: 28px; font-weight: 700; border-left: 10px solid var(--kid, #475569); }
+  .kidgo.show { display: flex; }
+  .kidgo small { font-size: 22px; font-weight: 600; color: #4B5563; }
+  .ap { display: flex; align-items: center; gap: 18px; min-height: 80px; border-top: 1px solid #E5E7EB; }
+  .ap .what { flex: 1; min-width: 0; font-size: 24px; }
+  .ap .what b { font-weight: 800; }
   .offline { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
              background: #18212B; color: #fff; padding: 10px 20px; border-radius: 20px;
              font-size: 20px; display: none; }
@@ -74,14 +86,28 @@
       <div class="date" id="date"></div>
       <div class="greet" id="greet"></div>
     </div>
-    <div class="clock" id="clock"></div>
+    <div class="hdr-right">
+      <a class="gear" href="parent.html" aria-label="Chores and rewards setup (parents)">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+        </svg>
+      </a>
+      <div class="clock" id="clock"></div>
+    </div>
   </header>
 
   <nav class="people" id="people" aria-label="Show events for"></nav>
+  <a class="kidgo" id="kidgo" href="#"><span id="kidgo-text"></span><small id="kidgo-left"></small></a>
 
   <section class="card">
     <h2>Today <small id="count"></small></h2>
     <div id="today"><p class="muted">Loading…</p></div>
+  </section>
+
+  <section class="card" id="approvals" hidden>
+    <h2>Waiting for a parent <small id="ap-count"></small></h2>
+    <div id="ap-list"></div>
   </section>
 
   <section class="card">
@@ -99,6 +125,7 @@
     <div id="items"></div>
   </section>
 </main>
+<script src="common.js"></script>
 <div class="offline" id="offline">Can’t reach the hub service — retrying</div>
 
 <script>
@@ -138,7 +165,78 @@
     active = id;
     clearTimeout(resetTimer);
     if (id !== 'family') resetTimer = setTimeout(() => pick('family'), RESET_MS);
-    renderPeople(); renderDays(); tick();
+    renderPeople(); renderDays(); tick(); renderKidGo();
+  }
+
+  async function renderKidGo() {
+    const go = document.getElementById('kidgo');
+    const p = byId(active);
+    if (!p || p.role !== 'child') { go.classList.remove('show'); return; }
+    go.href = `kid.html?person=${encodeURIComponent(p.id)}`;
+    go.style.setProperty('--kid', p.color);
+    document.getElementById('kidgo-text').textContent = `${p.name}’s chores →`;
+    document.getElementById('kidgo-left').textContent = '';
+    go.classList.add('show');
+    const r = await Hub.api(`/api/chores/day/${encodeURIComponent(p.id)}`);
+    if (r.ok && active === p.id) {
+      const left = r.data.chores.filter((c) => c.status === 'open' || c.status === 'rejected').length;
+      document.getElementById('kidgo-left').textContent = left ? `${left} left today` : 'All done today ✓';
+    }
+  }
+
+  // --- Approvals ------------------------------------------------------------
+  async function loadApprovals() {
+    const r = await Hub.api('/api/chores/approvals');
+    if (!r.ok) return;
+    const items = [
+      ...r.data.chores.map((c) => ({ kind: 'chore', id: c.id, person: c.person, what: c.name,
+                                    pay: Hub.pay(c), cash: c.pay_type === 'money' })),
+      ...r.data.rewards.map((w) => ({ kind: 'reward', id: w.id, person: w.person,
+                                     what: `wants “${w.name}”`, pay: `−${w.cost} ★`, cash: false })),
+    ];
+    const card = document.getElementById('approvals');
+    card.hidden = items.length === 0;
+    document.getElementById('ap-count').textContent = items.length ? String(items.length) : '';
+    const box = document.getElementById('ap-list');
+    box.replaceChildren();
+    for (const it of items) {
+      const p = byId(it.person) || { name: it.person, color: FAMILY_COLOR };
+      const row = el('div', 'ap');
+      const av = el('div', 'avatar', p.name[0]);
+      av.style.cssText = `width:52px;height:52px;font-size:24px;background:${p.color}`;
+      const what = el('div', 'what');
+      what.append(el('b', '', p.name), document.createTextNode(` · ${it.what}`));
+      const decide = async (yes) => {
+        const path = it.kind === 'chore'
+          ? `/api/chores/assignments/${it.id}/${yes ? 'approve' : 'reject'}`
+          : `/api/chores/redemptions/${it.id}/${yes ? 'approve' : 'reject'}`;
+        const res = await Hub.api(path, { method: 'POST', parent: true });
+        if (res.cancelled) return;
+        if (!res.ok) Hub.toast((res.data && res.data.detail) || 'Couldn’t do that');
+        else Hub.toast(yes ? `Approved for ${p.name}` : `Sent back to ${p.name}`);
+        loadApprovals(); renderKidGo();
+      };
+      const no = el('button', 'icon-btn'); no.type = 'button'; no.setAttribute('aria-label', `Send back: ${it.what}`);
+      no.append(svgIcon('M6 6l12 12M18 6L6 18'));
+      no.addEventListener('click', () => decide(false));
+      const yes = el('button', 'icon-btn ok'); yes.type = 'button'; yes.setAttribute('aria-label', `Approve: ${it.what}`);
+      yes.append(svgIcon('M5 12.5l4.5 4.5L19 7.5'));
+      yes.addEventListener('click', () => decide(true));
+      row.append(av, what, el('span', it.cash ? 'cash' : 'pts', it.pay), no, yes);
+      box.append(row);
+    }
+  }
+
+  function svgIcon(d) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(ns, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', '24'); s.setAttribute('height', '24');
+    s.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', d); p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor');
+    p.setAttribute('stroke-width', '2.6'); p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round');
+    s.append(p);
+    return s;
   }
 
   function renderPeople() {
@@ -203,6 +301,7 @@
       days = (await a.json()).days;
       off.style.display = 'none';
       renderPeople(); renderDays(); tick();
+      loadApprovals();  // after household, so names and colors are known
     } catch (err) {
       off.style.display = 'block';
       console.error(err);
@@ -302,6 +401,7 @@
   });
 
   loadLists(); setInterval(loadLists, 60 * 1000);
+  setInterval(loadApprovals, 30 * 1000);
 </script>
 </body>
 </html>

@@ -3,7 +3,7 @@
 Loaded from `household.toml` (git-ignored; see `household.example.toml`).
 Attribution is deterministic and stateless:
 
-1. Hashtags in the event title or description (``#isaac``, ``#kids``, ``#all``).
+1. Hashtags in the event title or description (``#sam``, ``#kids``, ``#all``).
 2. Otherwise, a calendar that covers exactly one person attributes to them.
 3. Otherwise the event is family-wide (visible to everyone, attributed to no one).
 
