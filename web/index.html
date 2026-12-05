@@ -84,6 +84,24 @@
   .ap { display: flex; align-items: center; gap: 18px; min-height: 80px; border-top: 1px solid #E5E7EB; }
   .ap .what { flex: 1; min-width: 0; font-size: 24px; }
   .ap .what b { font-weight: 800; }
+  /* Assistant */
+  .ask .add { margin: 8px 0 0; }
+  .ask .add input { background: #fff; }
+  .thread { display: flex; flex-direction: column; gap: 10px; }
+  .thread:empty { display: none; }
+  .msg { max-width: 85%; padding: 12px 20px; border-radius: 22px; font-size: 24px; line-height: 1.35;
+         white-space: pre-wrap; }
+  .msg.me { align-self: flex-end; background: #18212B; color: #fff; }
+  .msg.bot { align-self: flex-start; background: #F3F4F6; color: #18212B; }
+  .msg.wait { color: #6B7280; font-style: italic; }
+  .propose { align-self: stretch; border: 2px solid #18212B; border-radius: 22px; padding: 16px 20px;
+             font-size: 24px; font-weight: 700; display: flex; flex-direction: column; gap: 12px; }
+  .propose .btns { display: flex; gap: 12px; }
+  .propose button { min-height: 56px; padding: 0 28px; border-radius: 28px; font: inherit;
+                    font-size: 22px; font-weight: 700; border: 2px solid #18212B; }
+  .propose .yes { background: #18212B; color: #fff; }
+  .propose .no { background: #fff; color: #18212B; }
+  .ask .hint { color: #6B7280; font-size: 20px; margin: 6px 0 0; }
   .offline { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
              background: #18212B; color: #fff; padding: 10px 20px; border-radius: 20px;
              font-size: 20px; display: none; }
@@ -109,6 +127,15 @@
 
   <nav class="people" id="people" aria-label="Show events for"></nav>
   <a class="kidgo" id="kidgo" href="#"><span id="kidgo-text"></span><small id="kidgo-left"></small></a>
+
+  <section class="card ask" id="ask" hidden>
+    <div class="thread" id="thread" aria-live="polite"></div>
+    <form class="add" id="askform" autocomplete="off">
+      <input id="askinput" enterkeyhint="send" maxlength="500" aria-label="Ask the hub"
+             placeholder="Ask: what’s on tomorrow? add milk to Costco…">
+      <button type="submit">Ask</button>
+    </form>
+  </section>
 
   <section class="card">
     <h2>Today <span><small id="count"></small><a class="callink" id="cal-today" href="calendar.html">Calendar →</a></span></h2>
@@ -453,6 +480,79 @@
     if (!r.ok) input.value = name;
     await loadItems();                               // pick up HA's real uid
     refreshCounts();
+  });
+
+  // ---- Assistant. Replies are model text: textContent only. Changes need a tap on Confirm,
+  // and the hub (not the model) carries them out.
+  const ASK_KEEP = 6;                 // bubbles shown; older ones scroll off
+  const ASK_IDLE_MS = 3 * 60 * 1000;  // thread clears after a quiet spell
+  let convo = null, askPerson = null, askTimer = null, asking = false;
+
+  function bubble(cls, text) {
+    const t = document.getElementById('thread');
+    const b = el('div', 'msg ' + cls, text);
+    t.append(b);
+    while (t.children.length > ASK_KEEP) t.firstChild.remove();
+    return b;
+  }
+
+  function clearThread() {
+    convo = null;
+    document.getElementById('thread').replaceChildren();
+  }
+
+  function idle() {
+    clearTimeout(askTimer);
+    askTimer = setTimeout(clearThread, ASK_IDLE_MS);
+  }
+
+  function proposal(p) {
+    const box = el('div', 'propose');
+    box.append(el('div', '', p.summary));
+    const btns = el('div', 'btns');
+    const yes = el('button', 'yes', 'Confirm'); yes.type = 'button';
+    const no = el('button', 'no', 'Cancel'); no.type = 'button';
+    btns.append(yes, no); box.append(btns);
+    const decide = async (ok) => {
+      yes.disabled = no.disabled = true;
+      const r = await Hub.api('/api/agent/confirm', { method: 'POST',
+        body: { conversation_id: convo, action_id: p.id, confirm: ok } });
+      box.remove();
+      bubble('bot', r.ok ? r.data.reply : (r.data && r.data.detail) || 'That didn’t work.');
+      if (r.ok && ok) { loadLists(); }
+      idle();
+    };
+    yes.addEventListener('click', () => decide(true));
+    no.addEventListener('click', () => decide(false));
+    document.getElementById('thread').append(box);
+  }
+
+  document.getElementById('askform').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const input = document.getElementById('askinput');
+    const message = input.value.trim();
+    if (!message || asking) return;
+    if (askPerson !== active) clearThread();       // someone else is at the screen
+    askPerson = active;
+    document.querySelectorAll('#thread .propose').forEach((n) => n.remove());  // superseded
+    input.value = ''; input.blur();
+    bubble('me', message);
+    const wait = bubble('bot wait', 'Thinking…');
+    asking = true;
+    const r = await Hub.api('/api/agent', { method: 'POST',
+      body: { message, person: active, conversation_id: convo } });
+    asking = false;
+    wait.remove();
+    if (!r.ok) { bubble('bot', (r.data && r.data.detail) || 'The assistant isn’t available right now.'); return; }
+    convo = r.data.conversation_id;
+    const dup = r.data.pending && r.data.reply === r.data.pending.summary;
+    if (r.data.reply && !dup) bubble('bot', r.data.reply);
+    if (r.data.pending) proposal(r.data.pending);
+    idle();
+  });
+
+  Hub.api('/api/agent/status').then((r) => {
+    document.getElementById('ask').hidden = !(r.ok && r.data.enabled);
   });
 
   loadLists(); setInterval(loadLists, 60 * 1000);

@@ -98,6 +98,26 @@ cd home-hub && .venv/bin/python -m home_hub.set_pattern dad   # then: mom
 Enter the pattern as keypad numbers (1 2 3 / 4 5 6 / 7 8 9), e.g. `1-5-9-6`. It
 works on the hub immediately. A parent can change their own later from the hub.
 
+## Assistant (optional)
+
+The "Ask" box on Home uses Claude. It stays hidden, and everything else keeps
+working, until the hub has an API key.
+
+1. In the Claude Console, create a key named `home-hub-agent` and set a monthly
+   spend limit for it.
+2. Type it straight into the container's `.env` — never paste it into chat,
+   docs or a commit:
+
+   ```bash
+   # Proxmox → node hub → Shell → pct enter 100
+   nano /home/hub/home-hub/.env      # ANTHROPIC_API_KEY=sk-ant-api…
+   systemctl restart home-hub
+   ```
+
+The assistant can read the calendar, the hub's lists and the kids' chores, and
+it can *propose* adding items to a list. Nothing changes until someone taps
+Confirm. Token use is logged in the hub database (`GET /api/agent/usage`).
+
 ## Updating
 
 ```bash

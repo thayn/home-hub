@@ -15,8 +15,8 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
 4. [x] Home screen from the mockup: avatar row, today, next few days
 5. [x] Lists: HA to-do entities (AnyList etc.), allowlisted in household.toml
        (Grocery, Costco, Walmart, Cash-n-Carry), Grocery default; Shopping card
-6. [ ] First agent loop: typed "what's on today?" → calendar tool → answer
-7. [ ] List agent: "add stuff for tacos to Costco"
+6. [x] First agent loop: typed "what's on today?" → calendar tool → answer
+7. [x] List agent: "add stuff for tacos to Costco" (proposes; a tap on Confirm adds)
 8. [x] Chores engine (deterministic, SQLite): fixed / shared (balanced daily
        shuffle) + pool library (post / claim / re-post), pool locked until
        assigned chores are checked off, approvals, points + money ledger,
