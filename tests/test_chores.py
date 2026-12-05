@@ -421,3 +421,50 @@ def test_goal_counts_waiting_and_rejects_unavailable(eng):
 
 def test_no_rewards_no_goal(eng):
     assert eng.goal("alex") is None
+
+
+# ------------------------------------------------------ assigned to several kids
+
+
+def test_assigned_to_several_kids_gives_each_their_own_copy(eng):
+    eng.add_chore("Make bed", frequency="recurring", assignment="fixed",
+                  members=["alex", "jo"], weekdays=EVERY_DAY, amount=1)
+    eng.refresh(MON)
+    assert "Make bed" in mine(eng, "alex") and "Make bed" in mine(eng, "jo")
+    assert "Make bed" not in mine(eng, "sam")
+    # Each copy is independent: one kid checking off doesn't touch the other's.
+    eng.mark_done(mine(eng, "alex")["Make bed"]["id"], "alex", MON)
+    assert mine(eng, "jo")["Make bed"]["status"] == "open"
+    assert eng.kid_day("jo", MON)["chores_left"] == 1
+
+
+def test_assigned_copies_are_idempotent_and_skip_away_kids(eng):
+    eng.add_chore("Make bed", frequency="recurring", assignment="fixed",
+                  members=list(KIDS), weekdays=EVERY_DAY, amount=1)
+    eng.set_away("sam", MON + timedelta(1))
+    for _ in range(2):
+        eng.refresh(MON)
+    n = eng.db.execute("SELECT COUNT(*) FROM assignments WHERE day = ?", (MON.isoformat(),)).fetchone()[0]
+    assert n == 3
+    tue = (MON + timedelta(1)).isoformat()
+    who = {r[0] for r in eng.db.execute("SELECT person FROM assignments WHERE day = ?", (tue,))}
+    assert who == {"alex", "jo"}
+
+
+def test_assign_needs_a_kid_and_person_still_works(eng):
+    with pytest.raises(ChoreError, match="at least one kid"):
+        eng.add_chore("Bed", frequency="recurring", assignment="fixed", members=[],
+                      weekdays=EVERY_DAY, amount=1)
+    cid = eng.add_chore("Bed", frequency="recurring", assignment="fixed", person="sam",
+                        weekdays=EVERY_DAY, amount=1)
+    assert next(c for c in eng.chores() if c["id"] == cid)["members"] == ["sam"]
+
+
+def test_legacy_single_person_fixed_chore_still_planned(eng):
+    # Rows saved before multi-kid assign stored the kid in chores.person only.
+    eng.db.execute(
+        "INSERT INTO chores (name, frequency, assignment, pay_type, amount, weekdays, person, created_at)"
+        " VALUES ('Old chore', 'recurring', 'fixed', 'points', 2, '0123456', 'jo', '2026-12-01T00:00:00')")
+    eng.refresh(MON)
+    assert "Old chore" in mine(eng, "jo")
+    assert next(c for c in eng.chores() if c["name"] == "Old chore")["members"] == ["jo"]

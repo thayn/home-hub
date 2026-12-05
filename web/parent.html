@@ -200,21 +200,19 @@
   function renderChoreForm() {
     seg(document.getElementById('c-mode'), [['fixed', 'Assign'], ['shared', 'Share'], ['pool', 'Extra']], st.mode, (m) => {
       st.mode = m;
-      if (m === 'fixed') st.kids = st.kids.slice(0, 1);
       if (m === 'pool') st.freq = 'on_demand'; else if (st.freq === 'on_demand') st.freq = 'recurring';
       if (m === 'shared' && st.freq === 'once') st.freq = 'recurring';
       if (m !== 'pool') st.pay = 'points';
       renderChoreForm();
     });
     document.getElementById('c-mode-help').textContent = {
-      fixed: 'Pick one kid. Always theirs.',
+      fixed: 'Every kid you pick gets their own copy, e.g. “Make bed” for all three.',
       shared: 'Shared among these kids. The hub assigns it daily so everyone ends up with about the same points.',
       pool: 'Goes in the Extras library and up for grabs now. First kid to claim it gets it.',
     }[st.mode];
     document.getElementById('c-kids').hidden = st.mode === 'pool';
     kidButtons(document.getElementById('c-kids'), st.kids, (id, on) => {
-      if (st.mode === 'fixed') st.kids = [id];
-      else st.kids = on ? st.kids.filter((x) => x !== id) : [...st.kids, id];
+      st.kids = on ? st.kids.filter((x) => x !== id) : [...st.kids, id];
       renderChoreForm();
     });
     document.getElementById('c-when').hidden = st.mode === 'pool';
@@ -248,8 +246,7 @@
     if (!name) { toast('Give the chore a name'); return; }
     const body = { name, assignment: st.mode, pay_type: st.pay, amount: st.amount,
                    frequency: st.mode === 'pool' ? 'one_time' : (st.freq === 'once' ? 'one_time' : 'recurring') };
-    if (st.mode === 'fixed') body.person = st.kids[0];
-    if (st.mode === 'shared') body.members = st.kids;
+    if (st.mode !== 'pool') body.members = st.kids;
     if (st.mode !== 'pool') {
       if (body.frequency === 'recurring') body.weekdays = [...st.days].sort().join('');
       else body.due_date = document.getElementById('c-date').value;
@@ -270,7 +267,8 @@
         : c.weekdays === '01234' ? 'Weekdays'
         : DAY_LABELS.filter(([, i]) => c.weekdays.includes(String(i))).map(([, , f]) => f.slice(0, 3)).join(', '));
     const name = (id) => (kids.find((k) => k.id === id) || { name: id }).name;
-    const who = c.assignment === 'fixed' ? name(c.person) : `Shared · ${c.members.map(name).join(', ')}`;
+    const names = c.members.length === kids.length && kids.length > 1 ? 'All kids' : c.members.map(name).join(', ');
+    const who = c.assignment === 'fixed' ? `Each: ${names}` : `Shared · ${names}`;
     return [when, who];
   }
 
