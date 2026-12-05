@@ -2,6 +2,9 @@
 
 The service runs in its own Debian LXC container, next to the Home Assistant VM.
 
+> **Already set up?** Sections 1–4 are first-time setup only. To deploy a new
+> version, skip to **Updating** below.
+
 ## 1. Create the container
 
 In Proxmox: **Create CT**
