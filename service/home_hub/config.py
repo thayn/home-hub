@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     ha_url: str = "http://192.168.68.54"
     ha_token: str = ""
     household_file: str = "household.toml"  # people, groups, calendars (git-ignored)
+    db_file: str = "data/hub.sqlite"  # chores, ledger, rewards (git-ignored data/)
     tz: str = "America/Los_Angeles"
     anthropic_api_key: str = ""
 

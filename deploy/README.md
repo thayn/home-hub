@@ -81,6 +81,20 @@ curl http://localhost:8000/api/health
 
 Fully Kiosk → Start URL → `http://<container-ip>:8000/`
 
+## Parent patterns (one-time setup)
+
+Adding, changing and approving chores and rewards needs a parent's 9-dot
+pattern. Set each parent's from the container (not from the kitchen screen, so a
+kid can't claim an unset one):
+
+```bash
+su - hub
+cd home-hub && .venv/bin/python -m home_hub.set_pattern dad   # then: mom
+```
+
+Enter the pattern as keypad numbers (1 2 3 / 4 5 6 / 7 8 9), e.g. `1-5-9-6`. It
+works on the hub immediately. A parent can change their own later from the hub.
+
 ## Updating
 
 ```bash

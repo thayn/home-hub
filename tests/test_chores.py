@@ -1,0 +1,385 @@
+from collections import Counter
+from datetime import date, datetime, timedelta
+from itertools import pairwise
+
+import pytest
+from home_hub.chores import ChoreEngine, ChoreError, Roster, connect
+
+MON = date(2026, 12, 7)  # a Monday
+KIDS = ("alex", "sam", "jo")
+ROSTER = Roster(kids=KIDS, parents=("dad", "mom"))
+EVERY_DAY = "0123456"
+
+
+@pytest.fixture
+def eng():
+    clock = {"today": MON}
+    e = ChoreEngine(connect(":memory:"), ROSTER, today=lambda: clock["today"])
+    e.clock = clock  # tests move time by setting e.clock["today"]
+    return e
+
+
+def mine(e, kid, day=MON):
+    return {c["name"]: c for c in e.kid_day(kid, day)["chores"]}
+
+
+# ------------------------------------------------------------------ setup rules
+
+
+def test_money_only_for_pool(eng):
+    with pytest.raises(ChoreError, match="Money"):
+        eng.add_chore("Dishes", frequency="recurring", assignment="fixed", person="alex",
+                      weekdays=EVERY_DAY, amount=300, pay_type="money")
+    eng.add_chore("Wash car", frequency="recurring", assignment="pool", weekdays="5",
+                  amount=500, pay_type="money")
+
+
+def test_shared_needs_two_kids_and_recurring(eng):
+    with pytest.raises(ChoreError, match="two kids"):
+        eng.add_chore("Dishes", frequency="recurring", assignment="shared",
+                      members=["alex"], weekdays=EVERY_DAY, amount=3)
+    with pytest.raises(ChoreError, match="one-time"):
+        eng.add_chore("Leaves", frequency="one_time", assignment="shared",
+                      members=["alex", "sam"], due_date=MON, amount=5)
+
+
+def test_recurring_needs_days(eng):
+    with pytest.raises(ChoreError, match="day"):
+        eng.add_chore("Dishes", frequency="recurring", assignment="fixed", person="alex", amount=1)
+
+
+# --------------------------------------------------------------------- planning
+
+
+def test_fixed_recurring_only_on_its_weekdays(eng):
+    eng.add_chore("Recycling", frequency="recurring", assignment="fixed", person="sam",
+                  weekdays="3", amount=2)  # Thursdays
+    for i in range(7):
+        eng.plan_day(MON + timedelta(i))
+    days = [r["day"] for r in eng.db.execute("SELECT day FROM assignments")]
+    assert days == [(MON + timedelta(3)).isoformat()]
+
+
+def test_plan_is_idempotent(eng):
+    eng.add_chore("Dishes", frequency="recurring", assignment="shared",
+                  members=list(KIDS), weekdays=EVERY_DAY, amount=3)
+    eng.plan_day(MON)
+    eng.plan_day(MON)
+    assert eng.db.execute("SELECT COUNT(*) FROM assignments").fetchone()[0] == 1
+
+
+def test_one_time_lands_on_its_date(eng):
+    eng.add_chore("Rake leaves", frequency="one_time", assignment="fixed", person="jo",
+                  due_date=MON + timedelta(2), amount=5)
+    eng.plan_day(MON)
+    eng.plan_day(MON + timedelta(2))
+    assert "Rake leaves" not in mine(eng, "jo", MON)
+    assert "Rake leaves" in mine(eng, "jo", MON + timedelta(2))
+
+
+def test_shared_chores_balance_points_over_two_weeks(eng):
+    eng.add_chore("Dishes", frequency="recurring", assignment="shared",
+                  members=list(KIDS), weekdays=EVERY_DAY, amount=3)
+    eng.add_chore("Trash", frequency="recurring", assignment="shared",
+                  members=list(KIDS), weekdays=EVERY_DAY, amount=2)
+    eng.add_chore("Table", frequency="recurring", assignment="shared",
+                  members=list(KIDS), weekdays=EVERY_DAY, amount=1)
+    for i in range(14):
+        eng.plan_day(MON + timedelta(i))
+    pts = Counter()
+    for r in eng.db.execute(
+        "SELECT a.person, c.amount FROM assignments a JOIN chores c ON c.id = a.chore_id"
+    ):
+        pts[r["person"]] += r["amount"]
+    assert sum(pts.values()) == 14 * 6
+    assert max(pts.values()) - min(pts.values()) <= 3  # within one chore's worth
+
+
+def test_shared_avoids_same_kid_two_days_running(eng):
+    eng.add_chore("Dishes", frequency="recurring", assignment="shared",
+                  members=["alex", "sam"], weekdays=EVERY_DAY, amount=3)
+    for i in range(10):
+        eng.plan_day(MON + timedelta(i))
+    who = [r["person"] for r in eng.db.execute("SELECT person FROM assignments ORDER BY day")]
+    assert all(a != b for a, b in pairwise(who))
+
+
+def test_plan_is_reproducible(eng):
+    def run():
+        e = ChoreEngine(connect(":memory:"), ROSTER, today=lambda: MON)
+        e.add_chore("Dishes", frequency="recurring", assignment="shared",
+                    members=list(KIDS), weekdays=EVERY_DAY, amount=3)
+        for i in range(5):
+            e.plan_day(MON + timedelta(i))
+        return [r["person"] for r in e.db.execute("SELECT person FROM assignments ORDER BY day")]
+    assert run() == run()
+
+
+def test_away_kid_skipped(eng):
+    eng.add_chore("Dishes", frequency="recurring", assignment="shared",
+                  members=["alex", "sam"], weekdays=EVERY_DAY, amount=3)
+    eng.add_chore("Bed", frequency="recurring", assignment="fixed", person="alex",
+                  weekdays=EVERY_DAY, amount=1)
+    eng.set_away("alex", MON)
+    eng.plan_day(MON)
+    assert mine(eng, "alex") == {}
+    assert "Dishes" in mine(eng, "sam")
+
+
+def test_chore_added_midday_appears_today(eng):
+    eng.refresh(MON)
+    eng.add_chore("Extra: garage", frequency="recurring", assignment="pool",
+                  weekdays=EVERY_DAY, amount=8)
+    assert [p["name"] for p in eng.kid_day("alex", MON)["pool"]] == ["Extra: garage"]
+
+
+def test_past_days_expire(eng):
+    eng.add_chore("Bed", frequency="recurring", assignment="fixed", person="alex",
+                  weekdays=EVERY_DAY, amount=1)
+    eng.refresh(MON)
+    eng.refresh(MON + timedelta(1))
+    status = eng.db.execute("SELECT status FROM assignments WHERE day = ?", (MON.isoformat(),)).fetchone()[0]
+    assert status == "expired"
+
+
+# --------------------------------------------------------------- pool + approval
+
+
+def setup_day(eng):
+    eng.add_chore("Dishes", frequency="recurring", assignment="fixed", person="alex",
+                  weekdays=EVERY_DAY, amount=3)
+    eng.add_chore("Room", frequency="recurring", assignment="fixed", person="alex",
+                  weekdays=EVERY_DAY, amount=2)
+    car = eng.add_chore("Wash car", frequency="one_time", assignment="pool",
+                        amount=500, pay_type="money")
+    eng.add_chore("Garage", frequency="one_time", assignment="pool", amount=8)
+    eng.refresh(MON)
+    return car
+
+
+def test_pool_locked_until_assigned_chores_checked_off(eng):
+    setup_day(eng)
+    day = eng.kid_day("alex", MON)
+    assert day["pool_locked"] and day["chores_left"] == 2
+    car = next(p for p in day["pool"] if p["name"] == "Wash car")
+    with pytest.raises(ChoreError, match="2 to go"):
+        eng.claim(car["id"], "alex", MON)
+    for c in mine(eng, "alex").values():
+        eng.mark_done(c["id"], "alex", MON)
+    # Done (pending approval) is enough to unlock.
+    assert not eng.kid_day("alex", MON)["pool_locked"]
+    eng.claim(car["id"], "alex", MON)
+    assert "Wash car" in mine(eng, "alex")
+
+
+def test_kid_with_no_chores_can_claim(eng):
+    setup_day(eng)
+    garage = next(p for p in eng.kid_day("sam", MON)["pool"] if p["name"] == "Garage")
+    eng.claim(garage["id"], "sam", MON)
+
+
+def test_one_open_claim_at_a_time_and_no_double_claim(eng):
+    setup_day(eng)
+    pool = {p["name"]: p["id"] for p in eng.kid_day("sam", MON)["pool"]}
+    eng.claim(pool["Garage"], "sam", MON)
+    with pytest.raises(ChoreError, match="already claimed"):
+        eng.claim(pool["Wash car"], "sam", MON)
+    with pytest.raises(ChoreError, match="Someone already"):
+        eng.claim(pool["Garage"], "jo", MON)
+    eng.mark_done(pool["Garage"], "sam", MON)
+    eng.claim(pool["Wash car"], "sam", MON)  # finished the first, so allowed
+
+
+def test_approve_pays_ledger_reject_reopens(eng):
+    car = setup_day(eng)
+    chores = mine(eng, "alex")
+    for c in chores.values():
+        eng.mark_done(c["id"], "alex", MON)
+    assert eng.balances("alex")["pending_points"] == 5
+    with pytest.raises(ChoreError, match="parent"):
+        eng.approve(chores["Dishes"]["id"], "alex")
+    eng.approve(chores["Dishes"]["id"], "dad")
+    eng.reject(chores["Room"]["id"], "mom")
+    b = eng.balances("alex")
+    assert b["points"] == 3 and b["pending_points"] == 0
+    assert mine(eng, "alex")["Room"]["status"] == "open"
+    # Pool unlocks again only after the redo is checked off.
+    assert eng.kid_day("alex", MON)["pool_locked"]
+    eng.mark_done(chores["Room"]["id"], "alex", MON)
+    pool_car = eng.db.execute("SELECT id FROM assignments WHERE chore_id = ?", (car,)).fetchone()[0]
+    eng.claim(pool_car, "alex", MON)
+    eng.mark_done(pool_car, "alex", MON)
+    eng.approve(pool_car, "mom")
+    assert eng.balances("alex")["money_cents"] == 500
+
+
+def test_cannot_check_off_someone_elses_or_old_chore(eng):
+    setup_day(eng)
+    dishes = mine(eng, "alex")["Dishes"]
+    with pytest.raises(ChoreError, match="someone else"):
+        eng.mark_done(dishes["id"], "sam", MON)
+    with pytest.raises(ChoreError, match="today"):
+        eng.mark_done(dishes["id"], "alex", MON + timedelta(1))
+
+
+def test_undo_before_approval(eng):
+    setup_day(eng)
+    dishes = mine(eng, "alex")["Dishes"]
+    eng.mark_done(dishes["id"], "alex", MON)
+    eng.undo_done(dishes["id"], "alex")
+    assert mine(eng, "alex")["Dishes"]["status"] == "open"
+
+
+def test_approvals_queue(eng):
+    setup_day(eng)
+    eng.mark_done(mine(eng, "alex")["Dishes"]["id"], "alex", MON)
+    q = eng.approvals()
+    assert [c["name"] for c in q["chores"]] == ["Dishes"] and q["rewards"] == []
+
+
+# ---------------------------------------------------------------------- rewards
+
+
+def earn(eng, kid, points):
+    cid = eng.add_chore(f"Earn {points}", frequency="one_time", assignment="fixed",
+                        person=kid, due_date=MON, amount=points)
+    eng.plan_day(MON)
+    aid = eng.db.execute("SELECT id FROM assignments WHERE chore_id = ?", (cid,)).fetchone()[0]
+    eng.mark_done(aid, kid, MON)
+    eng.approve(aid, "dad")
+
+
+def test_redeem_holds_points_until_approved(eng):
+    eng.refresh(MON)
+    movie = eng.add_reward("Pick the movie", 20, ["alex", "sam"])
+    with pytest.raises(ChoreError, match="Not enough"):
+        eng.redeem(movie, "alex")
+    earn(eng, "alex", 25)
+    rid = eng.redeem(movie, "alex")
+    assert eng.balances("alex")["spendable_points"] == 5
+    with pytest.raises(ChoreError, match="Not enough"):
+        eng.redeem(movie, "alex")  # held points can't be spent twice
+    eng.decide_redemption(rid, "mom", approve=True)
+    b = eng.balances("alex")
+    assert b["points"] == 5 and b["spendable_points"] == 5
+
+
+def test_rejected_redemption_releases_hold(eng):
+    eng.refresh(MON)
+    movie = eng.add_reward("Pick the movie", 20, ["alex"])
+    earn(eng, "alex", 20)
+    rid = eng.redeem(movie, "alex")
+    eng.decide_redemption(rid, "dad", approve=False)
+    assert eng.balances("alex")["spendable_points"] == 20
+
+
+def test_reward_only_for_listed_kids(eng):
+    late = eng.add_reward("Stay up late", 10, ["jo"])
+    earn(eng, "alex", 50)
+    with pytest.raises(ChoreError, match="isn't available"):
+        eng.redeem(late, "alex")
+    assert [r["name"] for r in eng.rewards("jo")] == ["Stay up late"]
+    assert eng.rewards("alex") == []
+
+
+def test_pay_out_money(eng):
+    car = setup_day(eng)
+    for c in mine(eng, "alex").values():
+        eng.mark_done(c["id"], "alex", MON)
+    aid = eng.db.execute("SELECT id FROM assignments WHERE chore_id = ?", (car,)).fetchone()[0]
+    eng.claim(aid, "alex", MON)
+    eng.mark_done(aid, "alex", MON)
+    eng.approve(aid, "dad")
+    with pytest.raises(ChoreError):
+        eng.pay_out("alex", 600, "dad")
+    eng.pay_out("alex", 500, "dad")
+    assert eng.balances("alex")["money_cents"] == 0
+
+
+def test_deactivate_removes_future_open_assignments(eng):
+    cid = eng.add_chore("Dishes", frequency="recurring", assignment="fixed", person="alex",
+                        weekdays=EVERY_DAY, amount=3)
+    eng.refresh(MON)  # plans today + tomorrow
+    eng.deactivate_chore(cid)
+    days = [r["day"] for r in eng.db.execute("SELECT day FROM assignments")]
+    assert days == [MON.isoformat()]
+    assert eng.chores() == []
+
+
+# ------------------------------------------------------- pool chores as a library
+
+
+def test_pool_chore_stays_up_until_done(eng):
+    eng.add_chore("Wash car", frequency="one_time", assignment="pool", amount=500, pay_type="money")
+    for i in range(5):
+        eng.refresh(MON + timedelta(i))
+    assert [p["name"] for p in eng.kid_day("sam", MON + timedelta(4))["pool"]] == ["Wash car"]
+    assert eng.pool_library()[0]["state"] == "posted"
+
+
+def test_unfinished_claim_returns_to_pool_next_day(eng):
+    eng.add_chore("Garage", frequency="recurring", assignment="pool", amount=8)
+    eng.refresh(MON)
+    aid = eng.kid_day("sam", MON)["pool"][0]["id"]
+    eng.claim(aid, "sam", MON)
+    assert eng.pool_library()[0] == {**eng.pool_library()[0], "state": "claimed", "person": "sam"}
+    assert eng.kid_day("jo", MON)["pool"] == []
+    tue = MON + timedelta(1)
+    eng.clock["today"] = tue
+    eng.refresh(tue)
+    assert [p["id"] for p in eng.kid_day("jo", tue)["pool"]] == [aid]  # back up for grabs
+    assert "Garage" not in mine(eng, "sam", tue)
+    eng.claim(aid, "jo", tue)
+
+
+def test_finished_pool_chore_returns_to_library_until_reposted(eng):
+    cid = eng.add_chore("Wash car", frequency="one_time", assignment="pool", amount=500,
+                        pay_type="money")
+    eng.refresh(MON)
+    aid = eng.kid_day("sam", MON)["pool"][0]["id"]
+    eng.claim(aid, "sam", MON)
+    eng.mark_done(aid, "sam", MON)
+    assert eng.pool_library()[0]["state"] == "waiting"
+    with pytest.raises(ChoreError, match="already up"):
+        eng.post_pool_chore(cid)  # still out (awaiting approval)
+    eng.approve(aid, "mom")
+    lib = eng.pool_library()[0]
+    assert lib["state"] == "library" and lib["last_done"]
+    later = MON + timedelta(10)
+    eng.clock["today"] = later
+    eng.refresh(later)
+    assert eng.kid_day("jo", later)["pool"] == []  # not claimable until re-posted
+    eng.post_pool_chore(cid)
+    assert [p["name"] for p in eng.kid_day("jo", later)["pool"]] == ["Wash car"]
+
+
+def test_take_down_only_unclaimed_extra(eng):
+    cid = eng.add_chore("Garage", frequency="recurring", assignment="pool", amount=8)
+    eng.refresh(MON)
+    eng.unpost_pool_chore(cid)
+    assert eng.pool_library()[0]["state"] == "library"
+    eng.post_pool_chore(cid)
+    aid = eng.kid_day("sam", MON)["pool"][0]["id"]
+    eng.claim(aid, "sam", MON)
+    with pytest.raises(ChoreError, match="unclaimed"):
+        eng.unpost_pool_chore(cid)
+
+
+def test_pool_chores_are_never_scheduled(eng):
+    eng.add_chore("Garage", frequency="recurring", assignment="pool", weekdays=EVERY_DAY, amount=8)
+    for i in range(7):
+        eng.refresh(MON + timedelta(i))
+    assert eng.db.execute("SELECT COUNT(*) FROM assignments").fetchone()[0] == 1  # the one posting
+
+
+def test_evening_claim_released_next_morning_with_household_clock():
+    # Household clock at 9pm Monday (the server may be on UTC; that must not matter).
+    t = {"now": datetime(2020, 3, 2, 21, 0)}  # in the past, so the real clock would disagree
+    e = ChoreEngine(connect(":memory:"), ROSTER, now=lambda: t["now"])
+    e.add_chore("Garage", frequency="one_time", assignment="pool", amount=8)
+    e.refresh(e.today())
+    aid = e.kid_day("sam", e.today())["pool"][0]["id"]
+    e.claim(aid, "sam", e.today())
+    t["now"] = datetime(2020, 3, 3, 7, 0)  # next morning, household time
+    e.refresh(e.today())
+    assert [p["id"] for p in e.kid_day("jo", e.today())["pool"]] == [aid]

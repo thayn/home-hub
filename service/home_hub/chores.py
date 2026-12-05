@@ -1,0 +1,635 @@
+"""Chore engine: deterministic, no LLM, no Home Assistant.
+
+Everything here is plain code over SQLite so the chore system works with the
+agents switched off. Agents (later) call these same functions.
+
+Model (see design notes, "Chores — model"):
+
+- A **chore** is either *scheduled* — recurring on weekdays or one-time on a
+  date, given to a fixed kid or shared among kids — or a **pool** chore (an
+  "extra"), which is never scheduled.
+- Scheduled chores get daily **assignments**, created lazily and idempotently by
+  ``plan_day``. Shared chores use a balanced shuffle: the kid with the fewest
+  possible points over the past week gets it; ties avoid yesterday's holder,
+  then break by a seeded random, so a day's plan is reproducible.
+- **Pool chores form a library.** A parent *posts* one; it stays open until it's
+  completed — no daily expiry. A kid who claims it but doesn't finish by the end
+  of the day loses the claim and it goes back to unclaimed. Once approved it
+  returns to the library, out of the claimable list until a parent posts it
+  again (we'll want to wash the car again some day).
+- Completion flow: open -> done (kid) -> approved (parent, pays the ledger) or
+  rejected (back to open). Scheduled chores left open when their day ends are
+  ``expired``.
+- The **pool** unlocks for a kid only after all of that day's non-pool chores
+  assigned to them are checked off (done is enough; approval is not needed).
+- Pay: points (assigned or pool chores) or money (pool chores only), stored as
+  integers — money in cents.
+"""
+
+from __future__ import annotations
+
+import random
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+
+# Tunable rules (open decisions in the design notes; defaults chosen 2026-12-04).
+MAX_OPEN_POOL_CLAIMS = 1  # a kid finishes a claimed extra before claiming another
+POST_POOL_ON_CREATE = True  # a newly added pool chore is posted (claimable) straight away
+BALANCE_WINDOW_DAYS = 7  # shared chores balance possible points over this window
+REJECT_REOPENS = True  # a rejected chore goes back to open for a redo
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS chores (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    frequency   TEXT NOT NULL CHECK (frequency IN ('recurring', 'one_time', 'on_demand')),
+    assignment  TEXT NOT NULL CHECK (assignment IN ('fixed', 'shared', 'pool')),
+    pay_type    TEXT NOT NULL CHECK (pay_type IN ('points', 'money')),
+    amount      INTEGER NOT NULL CHECK (amount > 0),   -- points, or cents
+    weekdays    TEXT NOT NULL DEFAULT '',              -- recurring: '0123456' (Mon=0)
+    due_date    TEXT,                                  -- one_time: YYYY-MM-DD
+    person      TEXT,                                  -- fixed: the kid
+    active      INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chore_members (
+    chore_id INTEGER NOT NULL REFERENCES chores(id),
+    person   TEXT NOT NULL,
+    PRIMARY KEY (chore_id, person)
+);
+CREATE TABLE IF NOT EXISTS assignments (
+    id          INTEGER PRIMARY KEY,
+    chore_id    INTEGER NOT NULL REFERENCES chores(id),
+    day         TEXT NOT NULL,         -- scheduled: the day; pool: the day it was posted
+    person      TEXT,                  -- NULL = unclaimed pool chore
+    status      TEXT NOT NULL DEFAULT 'open'
+                CHECK (status IN ('open', 'done', 'approved', 'rejected', 'expired')),
+    claimed_at  TEXT,
+    done_at     TEXT,
+    decided_by  TEXT,
+    decided_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS assignments_day ON assignments (day, person);
+CREATE TABLE IF NOT EXISTS planned_days (day TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS away (person TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (person, day));
+CREATE TABLE IF NOT EXISTS ledger (
+    id        INTEGER PRIMARY KEY,
+    person    TEXT NOT NULL,
+    currency  TEXT NOT NULL CHECK (currency IN ('points', 'money')),
+    amount    INTEGER NOT NULL,        -- signed; money in cents
+    source    TEXT NOT NULL,           -- 'chore' | 'reward'
+    ref       INTEGER,
+    at        TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rewards (
+    id           INTEGER PRIMARY KEY,
+    name         TEXT NOT NULL,
+    cost         INTEGER NOT NULL CHECK (cost > 0),
+    available_to TEXT NOT NULL,        -- comma-separated person ids
+    active       INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS redemptions (
+    id          INTEGER PRIMARY KEY,
+    reward_id   INTEGER NOT NULL REFERENCES rewards(id),
+    person      TEXT NOT NULL,
+    cost        INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    at          TEXT NOT NULL,
+    decided_by  TEXT,
+    decided_at  TEXT
+);
+"""
+
+
+class ChoreError(Exception):
+    """A rule was broken; the message is safe to show to the family."""
+
+
+@dataclass(frozen=True)
+class Roster:
+    """What the engine needs to know about people (from household.toml)."""
+
+    kids: tuple[str, ...]
+    parents: tuple[str, ...]
+
+
+def connect(path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.executescript(SCHEMA)
+    return conn
+
+
+class ChoreEngine:
+    def __init__(self, conn: sqlite3.Connection, roster: Roster,
+                 today: Callable[[], date] | None = None,
+                 now: Callable[[], datetime] | None = None):
+        """`now` should return the household's local time (naive). All dates and
+        timestamps come from it, so day boundaries and claim times agree even when
+        the server's clock runs on UTC. Tests may pass just `today`."""
+        self.db = conn
+        self.roster = roster
+        if now is None:
+            now = (lambda: datetime.combine(today(), datetime.now().time())) if today else datetime.now
+        self.now = now
+        self.today = today or (lambda: self.now().date())
+
+    def _stamp(self) -> str:
+        return self.now().isoformat(timespec="seconds")
+
+    # ------------------------------------------------------------------ setup
+
+    def add_chore(
+        self,
+        name: str,
+        *,
+        frequency: str,
+        assignment: str,
+        amount: int,
+        pay_type: str = "points",
+        weekdays: str = "",
+        due_date: date | None = None,
+        person: str | None = None,
+        members: list[str] | None = None,
+    ) -> int:
+        name = name.strip()
+        if not name:
+            raise ChoreError("A chore needs a name.")
+        if amount <= 0:
+            raise ChoreError("Pay must be more than zero.")
+        if pay_type == "money" and assignment != "pool":
+            raise ChoreError("Money is only for extra (pool) chores.")
+        if assignment == "pool":
+            # Extras aren't scheduled: they're posted on demand from the library.
+            frequency, weekdays, due_date = "on_demand", "", None
+        elif frequency == "recurring":
+            weekdays = "".join(sorted(set(weekdays)))
+            if not weekdays or any(c not in "0123456" for c in weekdays):
+                raise ChoreError("Pick at least one day for a repeating chore.")
+            due_date = None
+        elif frequency == "one_time":
+            if due_date is None:
+                raise ChoreError("A one-time chore needs a date.")
+            weekdays = ""
+        else:
+            raise ChoreError(f"Unknown frequency {frequency!r}.")
+        if assignment == "fixed":
+            if person not in self.roster.kids:
+                raise ChoreError("Pick which kid this chore belongs to.")
+            members = []
+        elif assignment == "shared":
+            members = [m for m in dict.fromkeys(members or []) if m in self.roster.kids]
+            if len(members) < 2:
+                raise ChoreError("A shared chore needs at least two kids.")
+            if frequency == "one_time":
+                raise ChoreError("Share repeating chores; give a one-time chore to one kid or the pool.")
+            person = None
+        elif assignment == "pool":
+            person, members = None, []
+        else:
+            raise ChoreError(f"Unknown assignment {assignment!r}.")
+
+        cur = self.db.execute(
+            "INSERT INTO chores (name, frequency, assignment, pay_type, amount, weekdays,"
+            " due_date, person, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (name, frequency, assignment, pay_type, amount, weekdays,
+             due_date.isoformat() if due_date else None, person, self._stamp()),
+        )
+        chore_id = cur.lastrowid
+        self.db.executemany(
+            "INSERT INTO chore_members (chore_id, person) VALUES (?, ?)",
+            [(chore_id, m) for m in members],
+        )
+        if assignment == "pool":
+            if POST_POOL_ON_CREATE:
+                self._post(chore_id)
+            return chore_id
+        # Days already planned get the new chore too (e.g. added mid-morning).
+        for row in self.db.execute("SELECT day FROM planned_days").fetchall():
+            d = date.fromisoformat(row["day"])
+            if d >= self.today():
+                self._plan_chore(self._chore(chore_id), d)
+        return chore_id
+
+    # ------------------------------------------------------------ pool library
+
+    def _live_posting(self, chore_id: int) -> sqlite3.Row | None:
+        """The pool chore's current posting, if it's out (unclaimed, claimed or awaiting OK)."""
+        return self.db.execute(
+            "SELECT * FROM assignments WHERE chore_id = ? AND status IN ('open', 'rejected', 'done')",
+            (chore_id,),
+        ).fetchone()
+
+    def _post(self, chore_id: int) -> int:
+        return self.db.execute(
+            "INSERT INTO assignments (chore_id, day, person) VALUES (?, ?, NULL)",
+            (chore_id, self.today().isoformat()),
+        ).lastrowid
+
+    def post_pool_chore(self, chore_id: int) -> int:
+        """Put a library extra back up for grabs."""
+        chore = self._chore(chore_id)
+        if chore is None or not chore["active"] or chore["assignment"] != "pool":
+            raise ChoreError("That isn't an extra chore.")
+        if self._live_posting(chore_id):
+            raise ChoreError("That extra is already up for grabs.")
+        return self._post(chore_id)
+
+    def unpost_pool_chore(self, chore_id: int) -> None:
+        """Take an unclaimed extra back down."""
+        cur = self.db.execute(
+            "DELETE FROM assignments WHERE chore_id = ? AND person IS NULL AND status = 'open'",
+            (chore_id,),
+        )
+        if cur.rowcount == 0:
+            raise ChoreError("Only an unclaimed extra can be taken down.")
+
+    def pool_library(self) -> list[dict]:
+        """Every extra, with where it is now: library | posted | claimed | waiting."""
+        out = []
+        for c in self.db.execute(
+            "SELECT * FROM chores WHERE active = 1 AND assignment = 'pool' ORDER BY name"
+        ).fetchall():
+            live = self._live_posting(c["id"])
+            if live is None:
+                state, who = "library", None
+            elif live["status"] == "done":
+                state, who = "waiting", live["person"]
+            elif live["person"]:
+                state, who = "claimed", live["person"]
+            else:
+                state, who = "posted", None
+            last = self.db.execute(
+                "SELECT MAX(decided_at) AS at FROM assignments WHERE chore_id = ? AND status = 'approved'",
+                (c["id"],),
+            ).fetchone()["at"]
+            out.append({"id": c["id"], "name": c["name"], "pay_type": c["pay_type"],
+                        "amount": c["amount"], "state": state, "person": who,
+                        "last_done": last})
+        return out
+
+    def deactivate_chore(self, chore_id: int) -> None:
+        self.db.execute("UPDATE chores SET active = 0 WHERE id = ?", (chore_id,))
+        # Future, untouched assignments disappear; history stays.
+        self.db.execute(
+            "DELETE FROM assignments WHERE chore_id = ? AND status = 'open'"
+            " AND (day > ? OR person IS NULL)",
+            (chore_id, self.today().isoformat()),
+        )
+
+    def set_away(self, person: str, day: date, away: bool = True) -> None:
+        if away:
+            self.db.execute("INSERT OR IGNORE INTO away VALUES (?, ?)", (person, day.isoformat()))
+        else:
+            self.db.execute("DELETE FROM away WHERE person = ? AND day = ?", (person, day.isoformat()))
+
+    def chores(self) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM chores WHERE active = 1 ORDER BY id").fetchall()
+        out = []
+        for r in rows:
+            c = dict(r)
+            c["members"] = [m["person"] for m in self.db.execute(
+                "SELECT person FROM chore_members WHERE chore_id = ? ORDER BY person", (r["id"],))]
+            out.append(c)
+        return out
+
+    # --------------------------------------------------------------- planning
+
+    def _chore(self, chore_id: int) -> sqlite3.Row:
+        return self.db.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
+
+    def _is_away(self, person: str, day: date) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM away WHERE person = ? AND day = ?", (person, day.isoformat())
+        ).fetchone() is not None
+
+    def _due(self, chore: sqlite3.Row, day: date) -> bool:
+        if not chore["active"] or chore["frequency"] == "on_demand":
+            return False
+        if chore["frequency"] == "recurring":
+            return str(day.weekday()) in chore["weekdays"]
+        return chore["due_date"] == day.isoformat()
+
+    def _possible_points(self, person: str, day: date) -> int:
+        """Points a kid could earn from assigned (non-pool) chores in the window up to `day`."""
+        start = (day - timedelta(days=BALANCE_WINDOW_DAYS - 1)).isoformat()
+        row = self.db.execute(
+            "SELECT COALESCE(SUM(c.amount), 0) AS pts FROM assignments a JOIN chores c ON c.id = a.chore_id"
+            " WHERE a.person = ? AND a.day BETWEEN ? AND ? AND c.assignment != 'pool'"
+            " AND c.pay_type = 'points'",
+            (person, start, day.isoformat()),
+        ).fetchone()
+        return row["pts"]
+
+    def _pick_for_shared(self, chore: sqlite3.Row, day: date) -> str | None:
+        members = [m["person"] for m in self.db.execute(
+            "SELECT person FROM chore_members WHERE chore_id = ? ORDER BY person", (chore["id"],))]
+        candidates = [m for m in members if not self._is_away(m, day)]
+        if not candidates:
+            return None
+        yesterday = self.db.execute(
+            "SELECT person FROM assignments WHERE chore_id = ? AND day = ?",
+            (chore["id"], (day - timedelta(days=1)).isoformat()),
+        ).fetchone()
+        had_it = yesterday["person"] if yesterday else None
+        rng = random.Random(f"{day.isoformat()}:{chore['id']}")
+        tiebreak = {m: rng.random() for m in candidates}
+        return min(
+            candidates,
+            key=lambda m: (self._possible_points(m, day), m == had_it, tiebreak[m]),
+        )
+
+    def _plan_chore(self, chore: sqlite3.Row, day: date) -> None:
+        if not self._due(chore, day):
+            return
+        if self.db.execute(
+            "SELECT 1 FROM assignments WHERE chore_id = ? AND day = ?", (chore["id"], day.isoformat())
+        ).fetchone():
+            return
+        mode = chore["assignment"]
+        if mode == "fixed":
+            person = chore["person"]
+            if self._is_away(person, day):
+                return
+        elif mode == "shared":
+            person = self._pick_for_shared(chore, day)
+            if person is None:
+                return
+        else:
+            return
+        self.db.execute(
+            "INSERT INTO assignments (chore_id, day, person) VALUES (?, ?, ?)",
+            (chore["id"], day.isoformat(), person),
+        )
+
+    def plan_day(self, day: date) -> None:
+        """Create the day's assignments. Idempotent; safe to call on every request."""
+        if self.db.execute("SELECT 1 FROM planned_days WHERE day = ?", (day.isoformat(),)).fetchone():
+            return
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            # Fixed chores first so shared balancing sees them; then shared in id order.
+            order = {"fixed": 0, "shared": 1}
+            chores = sorted(
+                self.db.execute(
+                    "SELECT * FROM chores WHERE active = 1 AND assignment != 'pool'"
+                ).fetchall(),
+                key=lambda c: (order[c["assignment"]], c["id"]),
+            )
+            for c in chores:
+                self._plan_chore(c, day)
+            self.db.execute("INSERT INTO planned_days VALUES (?)", (day.isoformat(),))
+            self.db.execute("COMMIT")
+        except Exception:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def close_days_before(self, day: date) -> None:
+        """End-of-day cleanup for every day before `day`.
+
+        Scheduled chores still open expire. Pool chores never expire: one claimed
+        but unfinished goes back to unclaimed for anyone to take.
+        """
+        start = f"{day.isoformat()}T00:00:00"
+        self.db.execute(
+            "UPDATE assignments SET status = 'expired' WHERE day < ? AND status IN ('open', 'rejected')"
+            " AND chore_id IN (SELECT id FROM chores WHERE assignment != 'pool')",
+            (day.isoformat(),),
+        )
+        self.db.execute(
+            "UPDATE assignments SET person = NULL, claimed_at = NULL, status = 'open'"
+            " WHERE person IS NOT NULL AND status IN ('open', 'rejected') AND claimed_at < ?"
+            " AND chore_id IN (SELECT id FROM chores WHERE assignment = 'pool')",
+            (start,),
+        )
+
+    def refresh(self, today: date) -> None:
+        """Close the past, plan today and tomorrow. Called lazily; no cron needed."""
+        self.close_days_before(today)
+        self.plan_day(today)
+        self.plan_day(today + timedelta(days=1))
+
+    # ---------------------------------------------------------------- queries
+
+    def _assignment(self, assignment_id: int) -> sqlite3.Row:
+        row = self.db.execute(
+            "SELECT a.*, c.name, c.assignment AS mode, c.pay_type, c.amount, c.frequency"
+            " FROM assignments a JOIN chores c ON c.id = a.chore_id WHERE a.id = ?",
+            (assignment_id,),
+        ).fetchone()
+        if row is None:
+            raise ChoreError("That chore isn't on the list any more.")
+        return row
+
+    def _rows(self, where: str, args: tuple) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT a.id, a.day, a.person, a.status, a.claimed_at, a.done_at, c.id AS chore_id,"
+            " c.name, c.assignment AS mode, c.pay_type, c.amount, c.frequency"
+            f" FROM assignments a JOIN chores c ON c.id = a.chore_id WHERE {where}"
+            " ORDER BY c.assignment = 'pool', c.name",
+            args,
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def pool_locked(self, person: str, day: date) -> int:
+        """How many of the kid's assigned (non-pool) chores are still unchecked today."""
+        return self.db.execute(
+            "SELECT COUNT(*) AS n FROM assignments a JOIN chores c ON c.id = a.chore_id"
+            " WHERE a.person = ? AND a.day = ? AND c.assignment != 'pool'"
+            " AND a.status IN ('open', 'rejected')",
+            (person, day.isoformat()),
+        ).fetchone()["n"]
+
+    def kid_day(self, person: str, day: date) -> dict:
+        mine = self._rows(
+            "a.person = ? AND ("
+            "  (c.assignment != 'pool' AND a.day = ? AND a.status != 'expired')"
+            "  OR (c.assignment = 'pool' AND (a.status IN ('open', 'rejected', 'done')"
+            "      OR (a.status = 'approved' AND substr(a.decided_at, 1, 10) = ?))))",
+            (person, day.isoformat(), day.isoformat()),
+        )
+        pool = self._rows("c.assignment = 'pool' AND a.person IS NULL AND a.status = 'open'", ())
+        left = self.pool_locked(person, day)
+        return {
+            "person": person,
+            "day": day.isoformat(),
+            "chores": mine,
+            "pool": pool,
+            "pool_locked": left > 0,
+            "chores_left": left,
+            "balances": self.balances(person),
+        }
+
+    def approvals(self) -> dict:
+        chores = self._rows("a.status = 'done'", ())
+        rewards = [dict(r) for r in self.db.execute(
+            "SELECT r.id, r.person, r.cost, r.at, w.name FROM redemptions r JOIN rewards w"
+            " ON w.id = r.reward_id WHERE r.status = 'pending' ORDER BY r.at").fetchall()]
+        return {"chores": chores, "rewards": rewards}
+
+    def balances(self, person: str) -> dict:
+        rows = {r["currency"]: r["total"] for r in self.db.execute(
+            "SELECT currency, SUM(amount) AS total FROM ledger WHERE person = ? GROUP BY currency",
+            (person,))}
+        pend = {r["pay_type"]: r["total"] for r in self.db.execute(
+            "SELECT c.pay_type, SUM(c.amount) AS total FROM assignments a JOIN chores c ON c.id = a.chore_id"
+            " WHERE a.person = ? AND a.status = 'done' GROUP BY c.pay_type",
+            (person,),
+        )}
+        held = self.db.execute(
+            "SELECT COALESCE(SUM(cost), 0) AS held FROM redemptions WHERE person = ? AND status = 'pending'",
+            (person,),
+        ).fetchone()["held"]
+        points = rows.get("points", 0)
+        return {
+            "points": points,
+            "money_cents": rows.get("money", 0),
+            "pending_points": pend.get("points", 0),
+            "pending_money_cents": pend.get("money", 0),
+            "spendable_points": points - held,
+        }
+
+    # ---------------------------------------------------------------- actions
+
+    def mark_done(self, assignment_id: int, person: str, today: date) -> None:
+        a = self._assignment(assignment_id)
+        if a["person"] != person:
+            raise ChoreError("That chore belongs to someone else.")
+        if a["mode"] != "pool" and a["day"] != today.isoformat():
+            raise ChoreError("You can only check off today's chores.")
+        if a["status"] not in ("open", "rejected"):
+            raise ChoreError("That chore is already checked off.")
+        self.db.execute("UPDATE assignments SET status = 'done', done_at = ? WHERE id = ?",
+                        (self._stamp(), assignment_id))
+
+    def undo_done(self, assignment_id: int, person: str) -> None:
+        a = self._assignment(assignment_id)
+        if a["person"] != person or a["status"] != "done":
+            raise ChoreError("Only a checked-off chore that's waiting for a parent can be unchecked.")
+        self.db.execute("UPDATE assignments SET status = 'open', done_at = NULL WHERE id = ?",
+                        (assignment_id,))
+
+    def claim(self, assignment_id: int, person: str, today: date) -> None:
+        if person not in self.roster.kids:
+            raise ChoreError("Only kids can claim extra chores.")
+        a = self._assignment(assignment_id)
+        if a["mode"] != "pool":
+            raise ChoreError("Only extra chores can be claimed.")
+        left = self.pool_locked(person, today)
+        if left:
+            raise ChoreError(f"Finish your chores first — {left} to go.")
+        open_claims = self.db.execute(
+            "SELECT COUNT(*) AS n FROM assignments a JOIN chores c ON c.id = a.chore_id"
+            " WHERE a.person = ? AND c.assignment = 'pool' AND a.status IN ('open', 'rejected')",
+            (person,),
+        ).fetchone()["n"]
+        if open_claims >= MAX_OPEN_POOL_CLAIMS:
+            raise ChoreError("Finish the extra chore you already claimed first.")
+        # Atomic: only succeeds if still unclaimed (two kids tapping at once).
+        cur = self.db.execute(
+            "UPDATE assignments SET person = ?, claimed_at = ? WHERE id = ? AND person IS NULL"
+            " AND status = 'open'",
+            (person, self._stamp(), assignment_id),
+        )
+        if cur.rowcount == 0:
+            raise ChoreError("Someone already claimed that one.")
+
+    def _require_parent(self, parent: str) -> None:
+        if parent not in self.roster.parents:
+            raise ChoreError("A parent needs to do that.")
+
+    def approve(self, assignment_id: int, parent: str) -> None:
+        self._require_parent(parent)
+        a = self._assignment(assignment_id)
+        if a["status"] != "done":
+            raise ChoreError("That chore isn't waiting for approval.")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            self.db.execute(
+                "UPDATE assignments SET status = 'approved', decided_by = ?, decided_at = ? WHERE id = ?",
+                (parent, self._stamp(), assignment_id),
+            )
+            self.db.execute(
+                "INSERT INTO ledger (person, currency, amount, source, ref, at) VALUES (?,?,?,?,?,?)",
+                (a["person"], a["pay_type"], a["amount"], "chore", assignment_id, self._stamp()),
+            )
+            self.db.execute("COMMIT")
+        except Exception:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def reject(self, assignment_id: int, parent: str) -> None:
+        self._require_parent(parent)
+        a = self._assignment(assignment_id)
+        if a["status"] != "done":
+            raise ChoreError("That chore isn't waiting for approval.")
+        self.db.execute(
+            "UPDATE assignments SET status = ?, done_at = NULL, decided_by = ?, decided_at = ? WHERE id = ?",
+            ("open" if REJECT_REOPENS else "rejected", parent, self._stamp(), assignment_id),
+        )
+
+    # ---------------------------------------------------------------- rewards
+
+    def add_reward(self, name: str, cost: int, available_to: list[str]) -> int:
+        name = name.strip()
+        kids = [k for k in dict.fromkeys(available_to) if k in self.roster.kids]
+        if not name or cost <= 0 or not kids:
+            raise ChoreError("A reward needs a name, a cost and at least one kid.")
+        return self.db.execute(
+            "INSERT INTO rewards (name, cost, available_to) VALUES (?, ?, ?)",
+            (name, cost, ",".join(kids)),
+        ).lastrowid
+
+    def rewards(self, person: str | None = None) -> list[dict]:
+        rows = [dict(r) for r in self.db.execute("SELECT * FROM rewards WHERE active = 1 ORDER BY cost")]
+        for r in rows:
+            r["available_to"] = r["available_to"].split(",")
+        if person:
+            rows = [r for r in rows if person in r["available_to"]]
+        return rows
+
+    def redeem(self, reward_id: int, person: str) -> int:
+        reward = self.db.execute("SELECT * FROM rewards WHERE id = ? AND active = 1", (reward_id,)).fetchone()
+        if reward is None or person not in reward["available_to"].split(","):
+            raise ChoreError("That reward isn't available.")
+        if self.balances(person)["spendable_points"] < reward["cost"]:
+            raise ChoreError("Not enough stars yet.")
+        return self.db.execute(
+            "INSERT INTO redemptions (reward_id, person, cost, at) VALUES (?, ?, ?, ?)",
+            (reward_id, person, reward["cost"], self._stamp()),
+        ).lastrowid
+
+    def decide_redemption(self, redemption_id: int, parent: str, approve: bool) -> None:
+        self._require_parent(parent)
+        r = self.db.execute("SELECT * FROM redemptions WHERE id = ?", (redemption_id,)).fetchone()
+        if r is None or r["status"] != "pending":
+            raise ChoreError("That reward isn't waiting for approval.")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            self.db.execute(
+                "UPDATE redemptions SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?",
+                ("approved" if approve else "rejected", parent, self._stamp(), redemption_id),
+            )
+            if approve:
+                self.db.execute(
+                    "INSERT INTO ledger (person, currency, amount, source, ref, at) VALUES (?,?,?,?,?,?)",
+                    (r["person"], "points", -r["cost"], "reward", redemption_id, self._stamp()),
+                )
+            self.db.execute("COMMIT")
+        except Exception:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def pay_out(self, person: str, cents: int, parent: str) -> None:
+        """Parent paid the kid cash: zero out (part of) their money balance."""
+        self._require_parent(parent)
+        if cents <= 0 or cents > self.balances(person)["money_cents"]:
+            raise ChoreError("Pay-out must be between $0.01 and what they've earned.")
+        self.db.execute(
+            "INSERT INTO ledger (person, currency, amount, source, ref, at) VALUES (?,?,?,?,?,?)",
+            (person, "money", -cents, "payout", None, self._stamp()),
+        )
