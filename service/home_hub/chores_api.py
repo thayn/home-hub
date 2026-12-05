@@ -3,9 +3,12 @@
 Handlers are ``async`` on purpose: they run on the event loop's single thread,
 so SQLite transactions never interleave (the queries are tiny).
 
-Identity: every request names the person acting (the avatar tapped on the hub).
-That is identification, not security — parent-only actions check the role, and a
-parent PIN can be layered on later without changing these routes.
+Identity: kid actions name the kid acting (the avatar tapped on the hub) — that
+is identification, not security. Parent actions (adding, changing and signing
+off chores and rewards) need an unlocked parent session: the parent draws their
+pattern at ``/api/auth/unlock`` and sends the token as ``X-Hub-Session``. The
+parent is taken from the session, never from the request body. Viewing needs
+nothing.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .chores import ChoreEngine, ChoreError
@@ -41,8 +44,9 @@ def _run(fn, *args, **kwargs):
         raise HTTPException(409, str(exc)) from exc
 
 
-def today_in(tz: str):
-    return lambda: datetime.now(ZoneInfo(tz)).date()
+def now_in(tz: str):
+    """Household local time, naive — the engine's single clock."""
+    return lambda: datetime.now(ZoneInfo(tz)).replace(tzinfo=None)
 
 
 class Actor(BaseModel):
@@ -50,7 +54,6 @@ class Actor(BaseModel):
 
 
 class NewChore(BaseModel):
-    actor: str
     name: str = Field(min_length=1, max_length=80)
     frequency: Literal["recurring", "one_time"]
     assignment: Literal["fixed", "shared", "pool"]
@@ -63,22 +66,24 @@ class NewChore(BaseModel):
 
 
 class NewReward(BaseModel):
-    actor: str
     name: str = Field(min_length=1, max_length=80)
     cost: int = Field(gt=0, le=100_000)
     available_to: list[str]
 
 
 class Payout(BaseModel):
-    actor: str
     cents: int = Field(gt=0)
 
 
-def _parent(request: Request, actor: str) -> str:
-    p = request.app.state.household.people.get(actor)
-    if p is None or p.role != "parent":
-        raise HTTPException(403, "A parent needs to do that.")
-    return actor
+def _parent(request: Request, token: str | None) -> str:
+    """The unlocked parent behind this request, or 401 so the UI shows the pattern pad."""
+    person = request.app.state.lock.session(token)
+    if person is None:
+        raise HTTPException(401, "Draw a parent pattern to do that.")
+    return person
+
+
+Session = Header(default=None, alias="X-Hub-Session")
 
 
 # --------------------------------------------------------------- kid view / day
@@ -120,16 +125,16 @@ async def approvals(request: Request) -> dict:
 
 
 @router.post("/assignments/{assignment_id}/approve")
-async def approve(assignment_id: int, body: Actor, request: Request) -> dict:
+async def approve(assignment_id: int, request: Request, token: str | None = Session) -> dict:
     eng = _engine(request)
-    _run(eng.approve, assignment_id, _parent(request, body.person))
+    _run(eng.approve, assignment_id, _parent(request, token))
     return {"ok": True}
 
 
 @router.post("/assignments/{assignment_id}/reject")
-async def reject(assignment_id: int, body: Actor, request: Request) -> dict:
+async def reject(assignment_id: int, request: Request, token: str | None = Session) -> dict:
     eng = _engine(request)
-    _run(eng.reject, assignment_id, _parent(request, body.person))
+    _run(eng.reject, assignment_id, _parent(request, token))
     return {"ok": True}
 
 
@@ -139,9 +144,9 @@ async def list_chores(request: Request) -> dict:
 
 
 @router.post("", status_code=201)
-async def create_chore(body: NewChore, request: Request) -> dict:
+async def create_chore(body: NewChore, request: Request, token: str | None = Session) -> dict:
     eng = _engine(request)
-    _parent(request, body.actor)
+    _parent(request, token)
     cid = _run(
         eng.add_chore, body.name, frequency=body.frequency, assignment=body.assignment,
         amount=body.amount, pay_type=body.pay_type, weekdays=body.weekdays,
@@ -151,17 +156,18 @@ async def create_chore(body: NewChore, request: Request) -> dict:
 
 
 @router.delete("/{chore_id}")
-async def delete_chore(chore_id: int, actor: str, request: Request) -> dict:
+async def delete_chore(chore_id: int, request: Request, token: str | None = Session) -> dict:
     eng = _engine(request)
-    _parent(request, actor)
+    _parent(request, token)
     eng.deactivate_chore(chore_id)
     return {"ok": True}
 
 
 @router.put("/away/{person}/{day}")
-async def set_away(person: str, day: date, actor: str, request: Request, away: bool = True) -> dict:
+async def set_away(person: str, day: date, request: Request, away: bool = True,
+                   token: str | None = Session) -> dict:
     eng = _engine(request)
-    _parent(request, actor)
+    _parent(request, token)
     eng.set_away(_person(request, person), day, away)
     return {"ok": True}
 
@@ -173,9 +179,32 @@ async def balances(request: Request) -> dict:
 
 
 @router.post("/balances/{person}/payout")
-async def payout(person: str, body: Payout, request: Request) -> dict:
+async def payout(person: str, body: Payout, request: Request, token: str | None = Session) -> dict:
     eng = _engine(request)
-    _run(eng.pay_out, _person(request, person), body.cents, _parent(request, body.actor))
+    _run(eng.pay_out, _person(request, person), body.cents, _parent(request, token))
+    return {"ok": True}
+
+
+# --------------------------------------------------------------- pool library
+
+
+@router.get("/pool")
+async def pool_library(request: Request) -> dict:
+    return {"pool": _engine(request).pool_library()}
+
+
+@router.post("/pool/{chore_id}/post", status_code=201)
+async def post_extra(chore_id: int, request: Request, token: str | None = Session) -> dict:
+    eng = _engine(request)
+    _parent(request, token)
+    return {"id": _run(eng.post_pool_chore, chore_id)}
+
+
+@router.delete("/pool/{chore_id}/post")
+async def unpost_extra(chore_id: int, request: Request, token: str | None = Session) -> dict:
+    eng = _engine(request)
+    _parent(request, token)
+    _run(eng.unpost_pool_chore, chore_id)
     return {"ok": True}
 
 
@@ -188,9 +217,9 @@ async def rewards(request: Request, person: str | None = None) -> dict:
 
 
 @router.post("/rewards", status_code=201)
-async def create_reward(body: NewReward, request: Request) -> dict:
+async def create_reward(body: NewReward, request: Request, token: str | None = Session) -> dict:
     eng = _engine(request)
-    _parent(request, body.actor)
+    _parent(request, token)
     return {"id": _run(eng.add_reward, body.name, body.cost, body.available_to)}
 
 
@@ -201,8 +230,8 @@ async def redeem(reward_id: int, body: Actor, request: Request) -> dict:
 
 
 @router.post("/redemptions/{redemption_id}/{decision}")
-async def decide(redemption_id: int, decision: Literal["approve", "reject"], body: Actor,
-           request: Request) -> dict:
+async def decide(redemption_id: int, decision: Literal["approve", "reject"], request: Request,
+                 token: str | None = Session) -> dict:
     eng = _engine(request)
-    _run(eng.decide_redemption, redemption_id, _parent(request, body.person), decision == "approve")
+    _run(eng.decide_redemption, redemption_id, _parent(request, token), decision == "approve")
     return {"ok": True}

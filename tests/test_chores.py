@@ -1,5 +1,5 @@
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from itertools import pairwise
 
 import pytest
@@ -150,10 +150,9 @@ def setup_day(eng):
                   weekdays=EVERY_DAY, amount=3)
     eng.add_chore("Room", frequency="recurring", assignment="fixed", person="alex",
                   weekdays=EVERY_DAY, amount=2)
-    car = eng.add_chore("Wash car", frequency="recurring", assignment="pool",
-                        weekdays=EVERY_DAY, amount=500, pay_type="money")
-    eng.add_chore("Garage", frequency="recurring", assignment="pool",
-                  weekdays=EVERY_DAY, amount=8)
+    car = eng.add_chore("Wash car", frequency="one_time", assignment="pool",
+                        amount=500, pay_type="money")
+    eng.add_chore("Garage", frequency="one_time", assignment="pool", amount=8)
     eng.refresh(MON)
     return car
 
@@ -305,3 +304,82 @@ def test_deactivate_removes_future_open_assignments(eng):
     days = [r["day"] for r in eng.db.execute("SELECT day FROM assignments")]
     assert days == [MON.isoformat()]
     assert eng.chores() == []
+
+
+# ------------------------------------------------------- pool chores as a library
+
+
+def test_pool_chore_stays_up_until_done(eng):
+    eng.add_chore("Wash car", frequency="one_time", assignment="pool", amount=500, pay_type="money")
+    for i in range(5):
+        eng.refresh(MON + timedelta(i))
+    assert [p["name"] for p in eng.kid_day("sam", MON + timedelta(4))["pool"]] == ["Wash car"]
+    assert eng.pool_library()[0]["state"] == "posted"
+
+
+def test_unfinished_claim_returns_to_pool_next_day(eng):
+    eng.add_chore("Garage", frequency="recurring", assignment="pool", amount=8)
+    eng.refresh(MON)
+    aid = eng.kid_day("sam", MON)["pool"][0]["id"]
+    eng.claim(aid, "sam", MON)
+    assert eng.pool_library()[0] == {**eng.pool_library()[0], "state": "claimed", "person": "sam"}
+    assert eng.kid_day("jo", MON)["pool"] == []
+    tue = MON + timedelta(1)
+    eng.clock["today"] = tue
+    eng.refresh(tue)
+    assert [p["id"] for p in eng.kid_day("jo", tue)["pool"]] == [aid]  # back up for grabs
+    assert "Garage" not in mine(eng, "sam", tue)
+    eng.claim(aid, "jo", tue)
+
+
+def test_finished_pool_chore_returns_to_library_until_reposted(eng):
+    cid = eng.add_chore("Wash car", frequency="one_time", assignment="pool", amount=500,
+                        pay_type="money")
+    eng.refresh(MON)
+    aid = eng.kid_day("sam", MON)["pool"][0]["id"]
+    eng.claim(aid, "sam", MON)
+    eng.mark_done(aid, "sam", MON)
+    assert eng.pool_library()[0]["state"] == "waiting"
+    with pytest.raises(ChoreError, match="already up"):
+        eng.post_pool_chore(cid)  # still out (awaiting approval)
+    eng.approve(aid, "mom")
+    lib = eng.pool_library()[0]
+    assert lib["state"] == "library" and lib["last_done"]
+    later = MON + timedelta(10)
+    eng.clock["today"] = later
+    eng.refresh(later)
+    assert eng.kid_day("jo", later)["pool"] == []  # not claimable until re-posted
+    eng.post_pool_chore(cid)
+    assert [p["name"] for p in eng.kid_day("jo", later)["pool"]] == ["Wash car"]
+
+
+def test_take_down_only_unclaimed_extra(eng):
+    cid = eng.add_chore("Garage", frequency="recurring", assignment="pool", amount=8)
+    eng.refresh(MON)
+    eng.unpost_pool_chore(cid)
+    assert eng.pool_library()[0]["state"] == "library"
+    eng.post_pool_chore(cid)
+    aid = eng.kid_day("sam", MON)["pool"][0]["id"]
+    eng.claim(aid, "sam", MON)
+    with pytest.raises(ChoreError, match="unclaimed"):
+        eng.unpost_pool_chore(cid)
+
+
+def test_pool_chores_are_never_scheduled(eng):
+    eng.add_chore("Garage", frequency="recurring", assignment="pool", weekdays=EVERY_DAY, amount=8)
+    for i in range(7):
+        eng.refresh(MON + timedelta(i))
+    assert eng.db.execute("SELECT COUNT(*) FROM assignments").fetchone()[0] == 1  # the one posting
+
+
+def test_evening_claim_released_next_morning_with_household_clock():
+    # Household clock at 9pm Monday (the server may be on UTC; that must not matter).
+    t = {"now": datetime(2020, 3, 2, 21, 0)}  # in the past, so the real clock would disagree
+    e = ChoreEngine(connect(":memory:"), ROSTER, now=lambda: t["now"])
+    e.add_chore("Garage", frequency="one_time", assignment="pool", amount=8)
+    e.refresh(e.today())
+    aid = e.kid_day("sam", e.today())["pool"][0]["id"]
+    e.claim(aid, "sam", e.today())
+    t["now"] = datetime(2020, 3, 3, 7, 0)  # next morning, household time
+    e.refresh(e.today())
+    assert [p["id"] for p in e.kid_day("jo", e.today())["pool"]] == [aid]

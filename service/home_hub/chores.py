@@ -5,14 +5,21 @@ agents switched off. Agents (later) call these same functions.
 
 Model (see design notes, "Chores — model"):
 
-- A **chore** has a frequency (recurring on weekdays | one_time on a date) and an
-  assignment mode (fixed kid | shared among kids | pool, first to claim).
-- Each day gets **assignments**, created lazily and idempotently by
+- A **chore** is either *scheduled* — recurring on weekdays or one-time on a
+  date, given to a fixed kid or shared among kids — or a **pool** chore (an
+  "extra"), which is never scheduled.
+- Scheduled chores get daily **assignments**, created lazily and idempotently by
   ``plan_day``. Shared chores use a balanced shuffle: the kid with the fewest
   possible points over the past week gets it; ties avoid yesterday's holder,
   then break by a seeded random, so a day's plan is reproducible.
+- **Pool chores form a library.** A parent *posts* one; it stays open until it's
+  completed — no daily expiry. A kid who claims it but doesn't finish by the end
+  of the day loses the claim and it goes back to unclaimed. Once approved it
+  returns to the library, out of the claimable list until a parent posts it
+  again (we'll want to wash the car again some day).
 - Completion flow: open -> done (kid) -> approved (parent, pays the ledger) or
-  rejected (back to open). Days that end leave open work ``expired``.
+  rejected (back to open). Scheduled chores left open when their day ends are
+  ``expired``.
 - The **pool** unlocks for a kid only after all of that day's non-pool chores
   assigned to them are checked off (done is enough; approval is not needed).
 - Pay: points (assigned or pool chores) or money (pool chores only), stored as
@@ -29,6 +36,7 @@ from datetime import date, datetime, timedelta
 
 # Tunable rules (open decisions in the design notes; defaults chosen 2026-12-04).
 MAX_OPEN_POOL_CLAIMS = 1  # a kid finishes a claimed extra before claiming another
+POST_POOL_ON_CREATE = True  # a newly added pool chore is posted (claimable) straight away
 BALANCE_WINDOW_DAYS = 7  # shared chores balance possible points over this window
 REJECT_REOPENS = True  # a rejected chore goes back to open for a redo
 
@@ -36,7 +44,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS chores (
     id          INTEGER PRIMARY KEY,
     name        TEXT NOT NULL,
-    frequency   TEXT NOT NULL CHECK (frequency IN ('recurring', 'one_time')),
+    frequency   TEXT NOT NULL CHECK (frequency IN ('recurring', 'one_time', 'on_demand')),
     assignment  TEXT NOT NULL CHECK (assignment IN ('fixed', 'shared', 'pool')),
     pay_type    TEXT NOT NULL CHECK (pay_type IN ('points', 'money')),
     amount      INTEGER NOT NULL CHECK (amount > 0),   -- points, or cents
@@ -54,16 +62,16 @@ CREATE TABLE IF NOT EXISTS chore_members (
 CREATE TABLE IF NOT EXISTS assignments (
     id          INTEGER PRIMARY KEY,
     chore_id    INTEGER NOT NULL REFERENCES chores(id),
-    day         TEXT NOT NULL,
+    day         TEXT NOT NULL,         -- scheduled: the day; pool: the day it was posted
     person      TEXT,                  -- NULL = unclaimed pool chore
     status      TEXT NOT NULL DEFAULT 'open'
                 CHECK (status IN ('open', 'done', 'approved', 'rejected', 'expired')),
     claimed_at  TEXT,
     done_at     TEXT,
     decided_by  TEXT,
-    decided_at  TEXT,
-    UNIQUE (chore_id, day)
+    decided_at  TEXT
 );
+CREATE INDEX IF NOT EXISTS assignments_day ON assignments (day, person);
 CREATE TABLE IF NOT EXISTS planned_days (day TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS away (person TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (person, day));
 CREATE TABLE IF NOT EXISTS ledger (
@@ -116,16 +124,22 @@ def connect(path: str) -> sqlite3.Connection:
     return conn
 
 
-def _now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
-
-
 class ChoreEngine:
     def __init__(self, conn: sqlite3.Connection, roster: Roster,
-                 today: Callable[[], date] = date.today):
+                 today: Callable[[], date] | None = None,
+                 now: Callable[[], datetime] | None = None):
+        """`now` should return the household's local time (naive). All dates and
+        timestamps come from it, so day boundaries and claim times agree even when
+        the server's clock runs on UTC. Tests may pass just `today`."""
         self.db = conn
         self.roster = roster
-        self.today = today  # injectable so tests (and the service's time zone) control "today"
+        if now is None:
+            now = (lambda: datetime.combine(today(), datetime.now().time())) if today else datetime.now
+        self.now = now
+        self.today = today or (lambda: self.now().date())
+
+    def _stamp(self) -> str:
+        return self.now().isoformat(timespec="seconds")
 
     # ------------------------------------------------------------------ setup
 
@@ -149,7 +163,10 @@ class ChoreEngine:
             raise ChoreError("Pay must be more than zero.")
         if pay_type == "money" and assignment != "pool":
             raise ChoreError("Money is only for extra (pool) chores.")
-        if frequency == "recurring":
+        if assignment == "pool":
+            # Extras aren't scheduled: they're posted on demand from the library.
+            frequency, weekdays, due_date = "on_demand", "", None
+        elif frequency == "recurring":
             weekdays = "".join(sorted(set(weekdays)))
             if not weekdays or any(c not in "0123456" for c in weekdays):
                 raise ChoreError("Pick at least one day for a repeating chore.")
@@ -180,13 +197,17 @@ class ChoreEngine:
             "INSERT INTO chores (name, frequency, assignment, pay_type, amount, weekdays,"
             " due_date, person, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
             (name, frequency, assignment, pay_type, amount, weekdays,
-             due_date.isoformat() if due_date else None, person, _now()),
+             due_date.isoformat() if due_date else None, person, self._stamp()),
         )
         chore_id = cur.lastrowid
         self.db.executemany(
             "INSERT INTO chore_members (chore_id, person) VALUES (?, ?)",
             [(chore_id, m) for m in members],
         )
+        if assignment == "pool":
+            if POST_POOL_ON_CREATE:
+                self._post(chore_id)
+            return chore_id
         # Days already planned get the new chore too (e.g. added mid-morning).
         for row in self.db.execute("SELECT day FROM planned_days").fetchall():
             d = date.fromisoformat(row["day"])
@@ -194,11 +215,69 @@ class ChoreEngine:
                 self._plan_chore(self._chore(chore_id), d)
         return chore_id
 
+    # ------------------------------------------------------------ pool library
+
+    def _live_posting(self, chore_id: int) -> sqlite3.Row | None:
+        """The pool chore's current posting, if it's out (unclaimed, claimed or awaiting OK)."""
+        return self.db.execute(
+            "SELECT * FROM assignments WHERE chore_id = ? AND status IN ('open', 'rejected', 'done')",
+            (chore_id,),
+        ).fetchone()
+
+    def _post(self, chore_id: int) -> int:
+        return self.db.execute(
+            "INSERT INTO assignments (chore_id, day, person) VALUES (?, ?, NULL)",
+            (chore_id, self.today().isoformat()),
+        ).lastrowid
+
+    def post_pool_chore(self, chore_id: int) -> int:
+        """Put a library extra back up for grabs."""
+        chore = self._chore(chore_id)
+        if chore is None or not chore["active"] or chore["assignment"] != "pool":
+            raise ChoreError("That isn't an extra chore.")
+        if self._live_posting(chore_id):
+            raise ChoreError("That extra is already up for grabs.")
+        return self._post(chore_id)
+
+    def unpost_pool_chore(self, chore_id: int) -> None:
+        """Take an unclaimed extra back down."""
+        cur = self.db.execute(
+            "DELETE FROM assignments WHERE chore_id = ? AND person IS NULL AND status = 'open'",
+            (chore_id,),
+        )
+        if cur.rowcount == 0:
+            raise ChoreError("Only an unclaimed extra can be taken down.")
+
+    def pool_library(self) -> list[dict]:
+        """Every extra, with where it is now: library | posted | claimed | waiting."""
+        out = []
+        for c in self.db.execute(
+            "SELECT * FROM chores WHERE active = 1 AND assignment = 'pool' ORDER BY name"
+        ).fetchall():
+            live = self._live_posting(c["id"])
+            if live is None:
+                state, who = "library", None
+            elif live["status"] == "done":
+                state, who = "waiting", live["person"]
+            elif live["person"]:
+                state, who = "claimed", live["person"]
+            else:
+                state, who = "posted", None
+            last = self.db.execute(
+                "SELECT MAX(decided_at) AS at FROM assignments WHERE chore_id = ? AND status = 'approved'",
+                (c["id"],),
+            ).fetchone()["at"]
+            out.append({"id": c["id"], "name": c["name"], "pay_type": c["pay_type"],
+                        "amount": c["amount"], "state": state, "person": who,
+                        "last_done": last})
+        return out
+
     def deactivate_chore(self, chore_id: int) -> None:
         self.db.execute("UPDATE chores SET active = 0 WHERE id = ?", (chore_id,))
         # Future, untouched assignments disappear; history stays.
         self.db.execute(
-            "DELETE FROM assignments WHERE chore_id = ? AND day > ? AND status = 'open'",
+            "DELETE FROM assignments WHERE chore_id = ? AND status = 'open'"
+            " AND (day > ? OR person IS NULL)",
             (chore_id, self.today().isoformat()),
         )
 
@@ -229,7 +308,7 @@ class ChoreEngine:
         ).fetchone() is not None
 
     def _due(self, chore: sqlite3.Row, day: date) -> bool:
-        if not chore["active"]:
+        if not chore["active"] or chore["frequency"] == "on_demand":
             return False
         if chore["frequency"] == "recurring":
             return str(day.weekday()) in chore["weekdays"]
@@ -281,7 +360,7 @@ class ChoreEngine:
             if person is None:
                 return
         else:
-            person = None
+            return
         self.db.execute(
             "INSERT INTO assignments (chore_id, day, person) VALUES (?, ?, ?)",
             (chore["id"], day.isoformat(), person),
@@ -294,9 +373,11 @@ class ChoreEngine:
         self.db.execute("BEGIN IMMEDIATE")
         try:
             # Fixed chores first so shared balancing sees them; then shared in id order.
-            order = {"fixed": 0, "shared": 1, "pool": 2}
+            order = {"fixed": 0, "shared": 1}
             chores = sorted(
-                self.db.execute("SELECT * FROM chores WHERE active = 1").fetchall(),
+                self.db.execute(
+                    "SELECT * FROM chores WHERE active = 1 AND assignment != 'pool'"
+                ).fetchall(),
                 key=lambda c: (order[c["assignment"]], c["id"]),
             )
             for c in chores:
@@ -308,10 +389,22 @@ class ChoreEngine:
             raise
 
     def close_days_before(self, day: date) -> None:
-        """Anything still open on a past day expires (claimed pool chores included)."""
+        """End-of-day cleanup for every day before `day`.
+
+        Scheduled chores still open expire. Pool chores never expire: one claimed
+        but unfinished goes back to unclaimed for anyone to take.
+        """
+        start = f"{day.isoformat()}T00:00:00"
         self.db.execute(
-            "UPDATE assignments SET status = 'expired' WHERE day < ? AND status IN ('open', 'rejected')",
+            "UPDATE assignments SET status = 'expired' WHERE day < ? AND status IN ('open', 'rejected')"
+            " AND chore_id IN (SELECT id FROM chores WHERE assignment != 'pool')",
             (day.isoformat(),),
+        )
+        self.db.execute(
+            "UPDATE assignments SET person = NULL, claimed_at = NULL, status = 'open'"
+            " WHERE person IS NOT NULL AND status IN ('open', 'rejected') AND claimed_at < ?"
+            " AND chore_id IN (SELECT id FROM chores WHERE assignment = 'pool')",
+            (start,),
         )
 
     def refresh(self, today: date) -> None:
@@ -352,10 +445,14 @@ class ChoreEngine:
         ).fetchone()["n"]
 
     def kid_day(self, person: str, day: date) -> dict:
-        mine = self._rows("a.day = ? AND a.person = ? AND a.status != 'expired'",
-                          (day.isoformat(), person))
-        pool = self._rows("a.day = ? AND c.assignment = 'pool' AND a.person IS NULL AND a.status = 'open'",
-                          (day.isoformat(),))
+        mine = self._rows(
+            "a.person = ? AND ("
+            "  (c.assignment != 'pool' AND a.day = ? AND a.status != 'expired')"
+            "  OR (c.assignment = 'pool' AND (a.status IN ('open', 'rejected', 'done')"
+            "      OR (a.status = 'approved' AND substr(a.decided_at, 1, 10) = ?))))",
+            (person, day.isoformat(), day.isoformat()),
+        )
+        pool = self._rows("c.assignment = 'pool' AND a.person IS NULL AND a.status = 'open'", ())
         left = self.pool_locked(person, day)
         return {
             "person": person,
@@ -402,12 +499,12 @@ class ChoreEngine:
         a = self._assignment(assignment_id)
         if a["person"] != person:
             raise ChoreError("That chore belongs to someone else.")
-        if a["day"] != today.isoformat():
+        if a["mode"] != "pool" and a["day"] != today.isoformat():
             raise ChoreError("You can only check off today's chores.")
         if a["status"] not in ("open", "rejected"):
             raise ChoreError("That chore is already checked off.")
         self.db.execute("UPDATE assignments SET status = 'done', done_at = ? WHERE id = ?",
-                        (_now(), assignment_id))
+                        (self._stamp(), assignment_id))
 
     def undo_done(self, assignment_id: int, person: str) -> None:
         a = self._assignment(assignment_id)
@@ -422,15 +519,13 @@ class ChoreEngine:
         a = self._assignment(assignment_id)
         if a["mode"] != "pool":
             raise ChoreError("Only extra chores can be claimed.")
-        if a["day"] != today.isoformat():
-            raise ChoreError("You can only claim today's extra chores.")
         left = self.pool_locked(person, today)
         if left:
             raise ChoreError(f"Finish your chores first — {left} to go.")
         open_claims = self.db.execute(
             "SELECT COUNT(*) AS n FROM assignments a JOIN chores c ON c.id = a.chore_id"
-            " WHERE a.person = ? AND a.day = ? AND c.assignment = 'pool' AND a.status IN ('open', 'rejected')",
-            (person, today.isoformat()),
+            " WHERE a.person = ? AND c.assignment = 'pool' AND a.status IN ('open', 'rejected')",
+            (person,),
         ).fetchone()["n"]
         if open_claims >= MAX_OPEN_POOL_CLAIMS:
             raise ChoreError("Finish the extra chore you already claimed first.")
@@ -438,7 +533,7 @@ class ChoreEngine:
         cur = self.db.execute(
             "UPDATE assignments SET person = ?, claimed_at = ? WHERE id = ? AND person IS NULL"
             " AND status = 'open'",
-            (person, _now(), assignment_id),
+            (person, self._stamp(), assignment_id),
         )
         if cur.rowcount == 0:
             raise ChoreError("Someone already claimed that one.")
@@ -456,11 +551,11 @@ class ChoreEngine:
         try:
             self.db.execute(
                 "UPDATE assignments SET status = 'approved', decided_by = ?, decided_at = ? WHERE id = ?",
-                (parent, _now(), assignment_id),
+                (parent, self._stamp(), assignment_id),
             )
             self.db.execute(
                 "INSERT INTO ledger (person, currency, amount, source, ref, at) VALUES (?,?,?,?,?,?)",
-                (a["person"], a["pay_type"], a["amount"], "chore", assignment_id, _now()),
+                (a["person"], a["pay_type"], a["amount"], "chore", assignment_id, self._stamp()),
             )
             self.db.execute("COMMIT")
         except Exception:
@@ -474,7 +569,7 @@ class ChoreEngine:
             raise ChoreError("That chore isn't waiting for approval.")
         self.db.execute(
             "UPDATE assignments SET status = ?, done_at = NULL, decided_by = ?, decided_at = ? WHERE id = ?",
-            ("open" if REJECT_REOPENS else "rejected", parent, _now(), assignment_id),
+            ("open" if REJECT_REOPENS else "rejected", parent, self._stamp(), assignment_id),
         )
 
     # ---------------------------------------------------------------- rewards
@@ -505,7 +600,7 @@ class ChoreEngine:
             raise ChoreError("Not enough stars yet.")
         return self.db.execute(
             "INSERT INTO redemptions (reward_id, person, cost, at) VALUES (?, ?, ?, ?)",
-            (reward_id, person, reward["cost"], _now()),
+            (reward_id, person, reward["cost"], self._stamp()),
         ).lastrowid
 
     def decide_redemption(self, redemption_id: int, parent: str, approve: bool) -> None:
@@ -517,12 +612,12 @@ class ChoreEngine:
         try:
             self.db.execute(
                 "UPDATE redemptions SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?",
-                ("approved" if approve else "rejected", parent, _now(), redemption_id),
+                ("approved" if approve else "rejected", parent, self._stamp(), redemption_id),
             )
             if approve:
                 self.db.execute(
                     "INSERT INTO ledger (person, currency, amount, source, ref, at) VALUES (?,?,?,?,?,?)",
-                    (r["person"], "points", -r["cost"], "reward", redemption_id, _now()),
+                    (r["person"], "points", -r["cost"], "reward", redemption_id, self._stamp()),
                 )
             self.db.execute("COMMIT")
         except Exception:
@@ -536,5 +631,5 @@ class ChoreEngine:
             raise ChoreError("Pay-out must be between $0.01 and what they've earned.")
         self.db.execute(
             "INSERT INTO ledger (person, currency, amount, source, ref, at) VALUES (?,?,?,?,?,?)",
-            (person, "money", -cents, "payout", None, _now()),
+            (person, "money", -cents, "payout", None, self._stamp()),
         )

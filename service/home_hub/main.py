@@ -11,8 +11,10 @@ from fastapi.staticfiles import StaticFiles
 
 from . import chores
 from .agenda import build_agenda
+from .auth import ParentLock
+from .auth_api import router as auth_router
+from .chores_api import now_in
 from .chores_api import router as chores_router
-from .chores_api import today_in
 from .config import get_settings
 from .ha import HomeAssistant
 from .household import load_household
@@ -32,13 +34,16 @@ async def lifespan(app: FastAPI):
     )
     if s.db_file != ":memory:":
         Path(s.db_file).parent.mkdir(parents=True, exist_ok=True)
-    app.state.chores = chores.ChoreEngine(chores.connect(s.db_file), roster, today=today_in(s.tz))
+    conn = chores.connect(s.db_file)
+    app.state.chores = chores.ChoreEngine(conn, roster, now=now_in(s.tz))
+    app.state.lock = ParentLock(conn, roster.parents)
     yield
     await app.state.ha.close()
 
 
 app = FastAPI(title="home-hub", lifespan=lifespan)
 app.include_router(chores_router)
+app.include_router(auth_router)
 
 
 @app.get("/api/health")
