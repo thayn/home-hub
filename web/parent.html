@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080, user-scalable=no">
+<title>Chores &amp; rewards</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  header { display: flex; align-items: center; gap: 24px; }
+  header h1 { flex: 1; margin: 0; font-size: 44px; font-weight: 800; letter-spacing: -.5px; }
+  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 6px;
+          border-radius: 40px; background: #E5E7EB; }
+  .tab { min-height: 64px; border-radius: 32px; border: 0; font-size: 26px; font-weight: 800;
+         background: transparent; color: #18212B; }
+  .tab[aria-selected="true"] { background: #fff; }
+  .field { display: flex; flex-direction: column; gap: 10px; }
+  .field > label, .field > .lbl { font-size: 22px; font-weight: 700; color: #4B5563; }
+  .text { min-height: 72px; padding: 0 24px; border-radius: 18px; border: 2px solid #D1D5DB;
+          font: inherit; font-size: 28px; color: #18212B; background: #fff; }
+  .seg { display: flex; gap: 10px; }
+  .seg button { flex: 1; min-height: 64px; border-radius: 32px; font-size: 24px; font-weight: 700;
+                border: 2px solid #D1D5DB; background: #fff; color: #18212B; }
+  .seg button[aria-pressed="true"] { background: #18212B; border-color: #18212B; color: #fff; }
+  .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
+  .days button { min-height: 64px; border-radius: 32px; font-size: 24px; font-weight: 800;
+                 border: 2px solid #D1D5DB; background: #fff; color: #18212B; }
+  .days button[aria-pressed="true"] { background: #0F766E; border-color: #0F766E; color: #fff; }
+  .kids { display: flex; gap: 16px; }
+  .kid { flex: 1; display: flex; align-items: center; gap: 14px; min-height: 80px; padding: 0 18px;
+         border-radius: 20px; border: 3px solid #E5E7EB; background: #fff; font-size: 24px; font-weight: 700;
+         color: #18212B; }
+  .kid .avatar { width: 48px; height: 48px; font-size: 22px; background: #9CA3AF; }
+  .help { font-size: 22px; color: #4B5563; }
+  .stepper { display: flex; align-items: center; gap: 16px; }
+  .stepper .val { min-width: 150px; text-align: center; font-size: 36px; font-weight: 800; }
+  .stepper > button { width: 64px; height: 64px; border-radius: 50%; border: 2px solid #D1D5DB; background: #fff;
+                    font-size: 34px; font-weight: 700; color: #18212B; }
+  .form { display: flex; flex-direction: column; gap: 28px; }
+  .foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .foot .help { flex: 1; }
+  .foot .btn { white-space: nowrap; flex: none; }
+  .row { display: flex; align-items: center; gap: 16px; min-height: 76px; border-top: 1px solid #E5E7EB; }
+  .row .name { flex: 1; min-width: 0; font-size: 26px; font-weight: 600; }
+  .row .sub { font-size: 20px; color: #4B5563; font-weight: 500; margin-top: 2px; }
+  .remove { min-height: 52px; padding: 0 20px; border-radius: 26px; border: 2px solid #E5E7EB; background: #fff;
+            font-size: 20px; font-weight: 700; color: #374151; }
+  .remove:disabled { opacity: .45; cursor: not-allowed; }
+  .remove.armed { border-color: #B91C1C; color: #B91C1C; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="back" href="/" aria-label="Back to home">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <h1>Chores &amp; rewards</h1>
+  </header>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="chores" type="button">Chores</button>
+    <button class="tab" role="tab" data-tab="extras" type="button">Extras</button>
+    <button class="tab" role="tab" data-tab="rewards" type="button">Rewards</button>
+  </div>
+
+  <!-- ============================== Chores ============================== -->
+  <section data-panel="chores" hidden>
+    <div class="card form" style="margin-bottom:24px">
+      <h2>New chore</h2>
+      <div class="field">
+        <label for="c-name">Chore</label>
+        <input class="text" id="c-name" maxlength="80" placeholder="e.g. Unload the dishwasher">
+      </div>
+      <div class="field">
+        <div class="lbl">Who does it</div>
+        <div class="seg" id="c-mode"></div>
+        <div class="help" id="c-mode-help"></div>
+        <div class="kids" id="c-kids"></div>
+      </div>
+      <div class="field" id="c-when">
+        <div class="lbl">How often</div>
+        <div class="seg" id="c-freq"></div>
+        <div class="days" id="c-days"></div>
+        <input class="text" type="date" id="c-date" aria-label="Due date">
+      </div>
+      <div class="field">
+        <div class="lbl">Pays</div>
+        <div class="stepper">
+          <div class="seg" id="c-pay" style="flex:1"></div>
+          <button type="button" id="c-dec" aria-label="Less">−</button>
+          <div class="val" id="c-amount"></div>
+          <button type="button" id="c-inc" aria-label="More">+</button>
+        </div>
+        <div class="help">Money is only for extras.</div>
+      </div>
+      <div class="foot">
+        <div class="help">Or just say it: “Add a chore: Sam unloads the dishwasher on weekdays, 3 points.”</div>
+        <button class="btn teal" type="button" id="c-save">Save chore</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Current chores</h2>
+      <div id="c-list"></div>
+    </div>
+  </section>
+
+  <!-- ============================== Extras ============================== -->
+  <section data-panel="extras" hidden>
+    <div class="card">
+      <h2>Extras library <small>Post one to put it up for grabs</small></h2>
+      <p class="help" style="margin:0 0 8px">An extra stays up until it’s done. After you approve it, it comes back
+        here until you post it again. Add new extras from the Chores tab (Who does it → Extra).</p>
+      <div id="x-list"></div>
+    </div>
+  </section>
+
+  <!-- ============================== Rewards ============================= -->
+  <section data-panel="rewards" hidden>
+    <div class="card form" style="margin-bottom:24px">
+      <h2>New reward</h2>
+      <div class="field">
+        <label for="r-name">Reward</label>
+        <input class="text" id="r-name" maxlength="80" placeholder="e.g. Pick Friday’s family movie">
+      </div>
+      <div class="field">
+        <div class="lbl">Costs</div>
+        <div class="stepper">
+          <button type="button" id="r-dec" aria-label="Less">−</button>
+          <div class="val pts" id="r-cost"></div>
+          <button type="button" id="r-inc" aria-label="More">+</button>
+        </div>
+      </div>
+      <div class="field">
+        <div class="lbl">Available to</div>
+        <div class="kids" id="r-kids"></div>
+      </div>
+      <div class="foot"><span></span><button class="btn teal" type="button" id="r-save">Save reward</button></div>
+    </div>
+    <div class="card" style="margin-bottom:24px">
+      <h2>Current rewards</h2>
+      <div id="r-list"></div>
+    </div>
+    <div class="card">
+      <h2>Balances <small>Money is paid out by you</small></h2>
+      <div id="b-list"></div>
+    </div>
+  </section>
+</main>
+
+<script src="common.js"></script>
+<script>
+  const { el, money, pay, api, toast } = Hub;
+  const DAY_LABELS = [['S', 6, 'Sunday'], ['M', 0, 'Monday'], ['T', 1, 'Tuesday'], ['W', 2, 'Wednesday'],
+                      ['T', 3, 'Thursday'], ['F', 4, 'Friday'], ['S', 5, 'Saturday']];  // engine: Mon=0
+  let kids = [];
+  const st = { tab: 'chores', mode: 'shared', freq: 'recurring', days: [0, 1, 2, 3, 4],
+               kids: [], pay: 'points', amount: 3, rkids: [], rcost: 25 };
+
+  const errMsg = (r, fallback) =>
+    (r.data && typeof r.data.detail === 'string') ? r.data.detail : (r.status === 422 ? 'Check the form' : fallback);
+  const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  const seg = (box, options, current, onPick) => {
+    box.replaceChildren();
+    for (const [id, label] of options) {
+      const b = el('button', '', label); b.type = 'button';
+      b.setAttribute('aria-pressed', String(current === id));
+      b.addEventListener('click', () => onPick(id));
+      box.append(b);
+    }
+  };
+  const kidButtons = (box, selected, onToggle, order) => {
+    box.replaceChildren();
+    for (const k of kids) {
+      const on = selected.includes(k.id);
+      const b = el('button', 'kid'); b.type = 'button';
+      b.setAttribute('aria-pressed', String(on));
+      if (on) b.style.borderColor = k.color;
+      const a = el('span', 'avatar', k.name[0]); if (on) a.style.background = k.color;
+      b.append(a, el('span', '', k.name));
+      b.addEventListener('click', () => onToggle(k.id, on));
+      box.append(b);
+    }
+  };
+
+  // ------------------------------------------------------------- tabs
+  function showTab(t) {
+    st.tab = t;
+    for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-selected', String(b.dataset.tab === t));
+    for (const p of document.querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== t;
+    if (t === 'chores') loadChores();
+    if (t === 'extras') loadExtras();
+    if (t === 'rewards') { loadRewards(); loadBalances(); }
+  }
+  for (const b of document.querySelectorAll('.tab')) b.addEventListener('click', () => showTab(b.dataset.tab));
+
+  // ----------------------------------------------------------- chore form
+  function renderChoreForm() {
+    seg(document.getElementById('c-mode'), [['fixed', 'Assign'], ['shared', 'Share'], ['pool', 'Extra']], st.mode, (m) => {
+      st.mode = m;
+      if (m === 'fixed') st.kids = st.kids.slice(0, 1);
+      if (m === 'pool') st.freq = 'on_demand'; else if (st.freq === 'on_demand') st.freq = 'recurring';
+      if (m === 'shared' && st.freq === 'once') st.freq = 'recurring';
+      if (m !== 'pool') st.pay = 'points';
+      renderChoreForm();
+    });
+    document.getElementById('c-mode-help').textContent = {
+      fixed: 'Pick one kid. Always theirs.',
+      shared: 'Shared among these kids. The hub assigns it daily so everyone ends up with about the same points.',
+      pool: 'Goes in the Extras library and up for grabs now. First kid to claim it gets it.',
+    }[st.mode];
+    document.getElementById('c-kids').hidden = st.mode === 'pool';
+    kidButtons(document.getElementById('c-kids'), st.kids, (id, on) => {
+      if (st.mode === 'fixed') st.kids = [id];
+      else st.kids = on ? st.kids.filter((x) => x !== id) : [...st.kids, id];
+      renderChoreForm();
+    });
+    document.getElementById('c-when').hidden = st.mode === 'pool';
+    const freqs = st.mode === 'shared' ? [['recurring', 'Repeats']] : [['recurring', 'Repeats'], ['once', 'One time']];
+    seg(document.getElementById('c-freq'), freqs, st.freq, (f) => { st.freq = f; renderChoreForm(); });
+    const days = document.getElementById('c-days');
+    days.hidden = st.freq !== 'recurring';
+    days.replaceChildren();
+    for (const [label, idx, full] of DAY_LABELS) {
+      const on = st.days.includes(idx);
+      const b = el('button', '', label); b.type = 'button';
+      b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', full);
+      b.addEventListener('click', () => {
+        st.days = on ? st.days.filter((d) => d !== idx) : [...st.days, idx]; renderChoreForm();
+      });
+      days.append(b);
+    }
+    document.getElementById('c-date').hidden = st.freq !== 'once';
+    seg(document.getElementById('c-pay'),
+        st.mode === 'pool' ? [['points', '★ Points'], ['money', '$ Money']] : [['points', '★ Points']],
+        st.pay, (p) => { st.pay = p; st.amount = p === 'money' ? 500 : 3; renderChoreForm(); });
+    document.getElementById('c-amount').textContent = st.pay === 'money' ? money(st.amount) : `${st.amount} ★`;
+    document.getElementById('c-amount').className = 'val ' + (st.pay === 'money' ? 'cash' : 'pts');
+  }
+  const step = () => (st.pay === 'money' ? 50 : 1);
+  document.getElementById('c-dec').addEventListener('click', () => { st.amount = Math.max(step(), st.amount - step()); renderChoreForm(); });
+  document.getElementById('c-inc').addEventListener('click', () => { st.amount += step(); renderChoreForm(); });
+
+  document.getElementById('c-save').addEventListener('click', async () => {
+    const name = document.getElementById('c-name').value.trim();
+    if (!name) { toast('Give the chore a name'); return; }
+    const body = { name, assignment: st.mode, pay_type: st.pay, amount: st.amount,
+                   frequency: st.mode === 'pool' ? 'one_time' : (st.freq === 'once' ? 'one_time' : 'recurring') };
+    if (st.mode === 'fixed') body.person = st.kids[0];
+    if (st.mode === 'shared') body.members = st.kids;
+    if (st.mode !== 'pool') {
+      if (body.frequency === 'recurring') body.weekdays = [...st.days].sort().join('');
+      else body.due_date = document.getElementById('c-date').value;
+    }
+    const r = await api('/api/chores', { method: 'POST', body, parent: true });
+    if (r.cancelled) return;
+    if (!r.ok) { toast(errMsg(r, 'Couldn’t save')); return; }
+    toast(st.mode === 'pool' ? `Posted: ${name}` : `Saved: ${name}`);
+    document.getElementById('c-name').value = '';
+    loadChores();
+  });
+
+  function describe(c) {
+    if (c.assignment === 'pool') return ['Extra', 'Pool'];
+    const when = c.frequency === 'one_time'
+      ? new Date(c.due_date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
+      : (c.weekdays.length === 7 ? 'Every day'
+        : c.weekdays === '01234' ? 'Weekdays'
+        : DAY_LABELS.filter(([, i]) => c.weekdays.includes(String(i))).map(([, , f]) => f.slice(0, 3)).join(', '));
+    const name = (id) => (kids.find((k) => k.id === id) || { name: id }).name;
+    const who = c.assignment === 'fixed' ? name(c.person) : `Shared · ${c.members.map(name).join(', ')}`;
+    return [when, who];
+  }
+
+  function removeButton(onConfirm) {
+    const b = el('button', 'remove', 'Remove'); b.type = 'button';
+    b.addEventListener('click', () => {
+      if (!b.classList.contains('armed')) {
+        b.classList.add('armed'); b.textContent = 'Tap to confirm';
+        setTimeout(() => { b.classList.remove('armed'); b.textContent = 'Remove'; }, 4000);
+        return;
+      }
+      onConfirm();
+    });
+    return b;
+  }
+
+  async function loadChores() {
+    renderChoreForm();
+    const r = await api('/api/chores');
+    const box = document.getElementById('c-list');
+    box.replaceChildren();
+    const list = r.ok ? r.data.chores.filter((c) => c.assignment !== 'pool') : [];
+    if (!list.length) box.append(el('p', 'muted', 'No chores yet. Add one above.'));
+    for (const c of list) {
+      const [when, who] = describe(c);
+      const row = el('div', 'row');
+      const name = el('div', 'name', c.name); name.append(el('div', 'sub', `${when} · ${who}`));
+      row.append(name, el('span', c.pay_type === 'money' ? 'cash' : 'pts', pay(c)), removeButton(async () => {
+        const res = await api(`/api/chores/${c.id}`, { method: 'DELETE', parent: true });
+        if (res.ok) { toast(`Removed: ${c.name}`); loadChores(); }
+      }));
+      box.append(row);
+    }
+  }
+
+  // ---------------------------------------------------------------- extras
+  async function loadExtras() {
+    const r = await api('/api/chores/pool');
+    const box = document.getElementById('x-list');
+    box.replaceChildren();
+    const list = r.ok ? r.data.pool : [];
+    if (!list.length) box.append(el('p', 'muted', 'No extras yet. Add one from the Chores tab.'));
+    const name = (id) => (kids.find((k) => k.id === id) || { name: id }).name;
+    for (const x of list) {
+      const [label, cls] = {
+        library: ['In library', 'wait'], posted: ['Up for grabs', 'turn'],
+        claimed: [`Claimed by ${name(x.person)}`, 'turn'], waiting: [`${name(x.person)} · waiting for OK`, 'wait'],
+      }[x.state];
+      const row = el('div', 'row');
+      const n = el('div', 'name', x.name);
+      n.append(el('div', 'sub', x.last_done
+        ? `Last done ${new Date(x.last_done).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : 'Not done yet'));
+      row.append(n, el('span', `tag ${cls}`, label), el('span', x.pay_type === 'money' ? 'cash' : 'pts', pay(x)));
+      if (x.state === 'library' || x.state === 'posted') {
+        const posting = x.state === 'library';
+        const b = el('button', posting ? 'btn teal' : 'remove', posting ? 'Post' : 'Take down'); b.type = 'button';
+        b.addEventListener('click', async () => {
+          const res = await api(`/api/chores/pool/${x.id}/post`, { method: posting ? 'POST' : 'DELETE', parent: true });
+          if (res.cancelled) return;
+          toast(res.ok ? (posting ? `Up for grabs: ${x.name}` : `Taken down: ${x.name}`)
+                       : errMsg(res, 'Couldn’t do that'));
+          loadExtras();
+        });
+        row.append(b);
+      }
+      box.append(row);
+    }
+  }
+
+  // --------------------------------------------------------------- rewards
+  function renderRewardForm() {
+    document.getElementById('r-cost').textContent = `${st.rcost} ★`;
+    kidButtons(document.getElementById('r-kids'), st.rkids, (id, on) => {
+      st.rkids = on ? st.rkids.filter((x) => x !== id) : [...st.rkids, id]; renderRewardForm();
+    });
+  }
+  document.getElementById('r-dec').addEventListener('click', () => { st.rcost = Math.max(5, st.rcost - 5); renderRewardForm(); });
+  document.getElementById('r-inc').addEventListener('click', () => { st.rcost += 5; renderRewardForm(); });
+  document.getElementById('r-save').addEventListener('click', async () => {
+    const name = document.getElementById('r-name').value.trim();
+    if (!name) { toast('Give the reward a name'); return; }
+    const r = await api('/api/chores/rewards',
+      { method: 'POST', body: { name, cost: st.rcost, available_to: st.rkids }, parent: true });
+    if (r.cancelled) return;
+    if (!r.ok) { toast(errMsg(r, 'Couldn’t save')); return; }
+    toast(`Saved: ${name}`);
+    document.getElementById('r-name').value = '';
+    loadRewards();
+  });
+
+  async function loadRewards() {
+    renderRewardForm();
+    const r = await api('/api/chores/rewards');
+    const box = document.getElementById('r-list');
+    box.replaceChildren();
+    const list = r.ok ? r.data.rewards : [];
+    if (!list.length) box.append(el('p', 'muted', 'No rewards yet.'));
+    for (const w of list) {
+      const who = w.available_to.length === kids.length ? 'All kids'
+        : w.available_to.map((id) => (kids.find((k) => k.id === id) || { name: id }).name).join(', ');
+      const row = el('div', 'row');
+      const n = el('div', 'name', w.name); n.append(el('div', 'sub', who));
+      row.append(n, el('span', 'pts', `${w.cost} ★`));
+      box.append(row);
+    }
+  }
+
+  async function loadBalances() {
+    const r = await api('/api/chores/balances');
+    const box = document.getElementById('b-list');
+    box.replaceChildren();
+    if (!r.ok) return;
+    for (const k of kids) {
+      const b = r.data[k.id]; if (!b) continue;
+      const row = el('div', 'row');
+      const a = el('span', 'avatar', k.name[0]); a.style.cssText = `width:52px;height:52px;font-size:24px;background:${k.color}`;
+      row.append(a, el('div', 'name', k.name), el('span', 'pts', `${b.points} ★`), el('span', 'cash', money(b.money_cents)));
+      const pb = el('button', 'remove', 'Paid out'); pb.type = 'button';
+      pb.disabled = b.money_cents <= 0;
+      pb.addEventListener('click', async () => {
+        const res = await api(`/api/chores/balances/${k.id}/payout`,
+          { method: 'POST', body: { cents: b.money_cents }, parent: true });
+        if (res.cancelled) return;
+        toast(res.ok ? `Recorded ${money(b.money_cents)} paid to ${k.name}` : 'Couldn’t record that');
+        loadBalances();
+      });
+      row.append(pb);
+      box.append(row);
+    }
+  }
+
+  // ------------------------------------------------------------------ start
+  (async () => {
+    const h = await api('/api/household');
+    kids = h.ok ? h.data.people.filter((p) => p.role === 'child') : [];
+    st.kids = kids.map((k) => k.id); st.rkids = kids.map((k) => k.id);
+    const t = new Date(); t.setDate(t.getDate() + 1);
+    document.getElementById('c-date').value = localDate(t);
+    // This page is for parents: unlock first (viewing elsewhere never needs it).
+    if (!Hub.getSession() && !(await Hub.unlock())) { location.href = '/'; return; }
+    showTab('chores');
+  })();
+</script>
+</body>
+</html>

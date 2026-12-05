@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080, user-scalable=no">
+<title>Chores</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  header { display: flex; align-items: center; gap: 24px; }
+  .who { flex: 1; min-width: 0; }
+  .who h1 { margin: 0; font-size: 44px; font-weight: 800; letter-spacing: -.5px; }
+  .who div { font-size: 24px; color: #4B5563; margin-top: 2px; }
+  .bal { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .bal-row { display: flex; gap: 10px; }
+  .pill { display: flex; align-items: center; gap: 8px; padding: 10px 22px; border-radius: 32px;
+          font-size: 34px; font-weight: 800; }
+  .pill.star { background: #FEF3C7; color: #78350F; }
+  .pill.money { background: #DCFCE7; color: #14532D; }
+  .bal small { font-size: 20px; font-weight: 600; color: #4B5563; }
+
+  .row { display: flex; align-items: center; gap: 18px; min-height: 76px; border-top: 1px solid #E5E7EB; }
+  .check { display: flex; align-items: center; gap: 20px; flex: 1; min-width: 0; min-height: 76px;
+           border: 0; background: none; padding: 0 4px; text-align: left; color: #18212B; font-size: 28px; }
+  .box { width: 44px; height: 44px; border-radius: 12px; border: 3px solid #9CA3AF; flex: none;
+         display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 28px; }
+  .done .box { background: var(--kid); border-color: var(--kid); }
+  .done .cname { color: #6B7280; text-decoration: line-through; }
+  .cname { flex: 1; font-weight: 600; min-width: 0; }
+  .lock { margin: 4px 0 8px; padding: 14px 20px; border-radius: 16px; font-size: 22px; font-weight: 700; }
+  .lock.on { background: #FEF3C7; color: #78350F; }
+  .lock.off { background: #DCFCE7; color: #14532D; }
+  .xname { flex: 1; font-size: 28px; font-weight: 600; min-width: 0; }
+  .claim { min-width: 150px; min-height: 60px; border-radius: 30px; font-size: 22px; font-weight: 700;
+           border: 2px solid var(--kid); background: #fff; color: var(--kid); }
+  .claim:disabled { border-color: #D1D5DB; background: #F3F4F6; color: #4B5563; cursor: not-allowed; }
+  .goal { height: 18px; border-radius: 9px; background: #F3F4F6; overflow: hidden; width: 200px; flex: none; }
+  .goal div { height: 100%; background: #F59E0B; border-radius: 9px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="back" href="/" aria-label="Back to home">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <div class="avatar" id="avatar" style="width:96px;height:96px;font-size:44px"></div>
+    <div class="who"><h1 id="title"></h1><div id="subtitle"></div></div>
+    <div class="bal">
+      <div class="bal-row">
+        <div class="pill star" aria-label="Stars"><span aria-hidden="true">★</span><span id="stars">0</span></div>
+        <div class="pill money" id="money"></div>
+      </div>
+      <small id="pending"></small>
+    </div>
+  </header>
+
+  <section class="card">
+    <h2>Today’s chores <small id="progress"></small></h2>
+    <div id="chores"></div>
+  </section>
+
+  <section class="card">
+    <h2>Extra chores <small>First to claim gets it</small></h2>
+    <div class="lock" id="lock"></div>
+    <div id="pool"></div>
+  </section>
+
+  <section class="card">
+    <h2>Rewards <small id="spendable"></small></h2>
+    <div id="rewards"></div>
+  </section>
+</main>
+
+<script src="common.js"></script>
+<script>
+  const { el, money, pay, api, toast } = Hub;
+  const person = new URLSearchParams(location.search).get('person');
+  let kid = null;
+
+  async function load() {
+    const [h, d, r] = await Promise.all([
+      api('/api/household'),
+      api(`/api/chores/day/${encodeURIComponent(person)}`),
+      api(`/api/chores/rewards?person=${encodeURIComponent(person)}`),
+    ]);
+    if (!h.ok || !d.ok) { toast('Couldn’t load chores'); return; }
+    kid = h.data.people.find((p) => p.id === person);
+    if (!kid) { location.href = '/'; return; }
+    document.documentElement.style.setProperty('--kid', kid.color);
+    renderHeader(d.data);
+    renderChores(d.data);
+    renderPool(d.data);
+    renderRewards(d.data, r.ok ? r.data.rewards : []);
+  }
+
+  function renderHeader(day) {
+    const a = document.getElementById('avatar');
+    a.textContent = kid.name[0]; a.style.background = kid.color;
+    document.getElementById('title').textContent = `${kid.name}’s chores`;
+    document.getElementById('subtitle').textContent =
+      new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    const b = day.balances;
+    document.getElementById('stars').textContent = b.points;
+    document.getElementById('money').textContent = money(b.money_cents);
+    const parts = [];
+    if (b.pending_points) parts.push(`+${b.pending_points} ★`);
+    if (b.pending_money_cents) parts.push(`+${money(b.pending_money_cents)}`);
+    document.getElementById('pending').textContent = parts.length ? `${parts.join(' and ')} waiting for a parent` : '';
+  }
+
+  function tagFor(c) {
+    if (c.status === 'done') return ['Waiting for OK', 'wait'];
+    if (c.status === 'approved') return ['Approved', 'ok'];
+    if (c.mode === 'shared') return ['Your turn today', 'turn'];
+    if (c.mode === 'pool') return ['Extra', 'turn'];
+    return null;
+  }
+
+  function renderChores(day) {
+    const box = document.getElementById('chores');
+    box.replaceChildren();
+    const list = day.chores;
+    const finished = list.filter((c) => c.status === 'done' || c.status === 'approved').length;
+    document.getElementById('progress').textContent = list.length ? `${finished} of ${list.length} done` : '';
+    if (!list.length) box.append(el('p', 'muted', 'No chores today.'));
+    for (const c of list) {
+      const done = c.status === 'done' || c.status === 'approved';
+      const row = el('div', 'row' + (done ? ' done' : ''));
+      const btn = el('button', 'check'); btn.type = 'button';
+      btn.setAttribute('aria-pressed', String(done));
+      btn.append(el('span', 'box', done ? '✓' : ''), el('span', 'cname', c.name));
+      const t = tagFor(c);
+      if (t) btn.append(el('span', `tag ${t[1]}`, t[0]));
+      btn.append(el('span', c.pay_type === 'money' ? 'cash' : 'pts', pay(c)));
+      if (c.status === 'approved') btn.disabled = true;
+      btn.addEventListener('click', () => toggle(c));
+      row.append(btn);
+      box.append(row);
+    }
+  }
+
+  async function toggle(c) {
+    const action = c.status === 'done' ? 'undo' : 'done';
+    const r = await api(`/api/chores/assignments/${c.id}/${action}`, { method: 'POST', body: { person } });
+    if (!r.ok) toast((r.data && r.data.detail) || 'Something went wrong');
+    load();
+  }
+
+  function renderPool(day) {
+    const lock = document.getElementById('lock');
+    lock.className = 'lock ' + (day.pool_locked ? 'on' : 'off');
+    lock.textContent = day.pool_locked
+      ? `Finish your chores to unlock extras — ${day.chores_left} to go.`
+      : 'Unlocked — nice work on your chores!';
+    const box = document.getElementById('pool');
+    box.replaceChildren();
+    if (!day.pool.length) box.append(el('p', 'muted', 'No extras up for grabs right now.'));
+    for (const x of day.pool) {
+      const row = el('div', 'row');
+      const b = el('button', 'claim', day.pool_locked ? 'Locked' : 'Claim'); b.type = 'button';
+      b.disabled = day.pool_locked;
+      b.addEventListener('click', async () => {
+        const r = await api(`/api/chores/assignments/${x.id}/claim`, { method: 'POST', body: { person } });
+        toast(r.ok ? `It’s yours: ${x.name}` : ((r.data && r.data.detail) || 'Couldn’t claim that'));
+        load();
+      });
+      row.append(el('span', 'xname', x.name), el('span', x.pay_type === 'money' ? 'cash' : 'pts', pay(x)), b);
+      box.append(row);
+    }
+  }
+
+  function renderRewards(day, rewards) {
+    const spend = day.balances.spendable_points;
+    document.getElementById('spendable').textContent = `${spend} ★ to spend`;
+    const box = document.getElementById('rewards');
+    box.replaceChildren();
+    if (!rewards.length) box.append(el('p', 'muted', 'No rewards set up yet — ask a parent.'));
+    for (const w of rewards) {
+      const row = el('div', 'row');
+      const name = el('span', 'xname', w.name);
+      const bar = el('div', 'goal'); const fill = el('div');
+      fill.style.width = Math.min(100, Math.round((spend / w.cost) * 100)) + '%';
+      bar.append(fill);
+      const b = el('button', 'claim', spend >= w.cost ? 'Get it' : `${w.cost - spend} ★ to go`); b.type = 'button';
+      b.disabled = spend < w.cost;
+      b.addEventListener('click', async () => {
+        const r = await api(`/api/chores/rewards/${w.id}/redeem`, { method: 'POST', body: { person } });
+        toast(r.ok ? 'Asked a parent — your stars are saved for it' : ((r.data && r.data.detail) || 'Couldn’t do that'));
+        load();
+      });
+      row.append(name, bar, el('span', 'pts', `${w.cost} ★`), b);
+      box.append(row);
+    }
+  }
+
+  load();
+  setInterval(load, 60 * 1000);
+  // Idle on a kid's page too long → back to Home (privacy + fresh start).
+  let idle = setTimeout(() => (location.href = '/'), 3 * 60 * 1000);
+  document.addEventListener('pointerdown', () => {
+    clearTimeout(idle); idle = setTimeout(() => (location.href = '/'), 3 * 60 * 1000);
+  });
+</script>
+</body>
+</html>

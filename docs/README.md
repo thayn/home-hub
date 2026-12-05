@@ -21,6 +21,8 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
        shuffle) + pool library (post / claim / re-post), pool locked until
        assigned chores are checked off, approvals, points + money ledger,
        rewards; parent pattern lock with 3-min sessions; HTTP API
-   - [ ] Screens: kid view (incl. spending stars on rewards), approvals queue,
-         parent setup (chores, pool library, rewards), 9-dot pattern pad
+   - [x] Screens: kid view (chores, extras with lock, spending stars on rewards),
+         approvals card on Home, parent setup (chores, extras library, rewards,
+         balances/pay-outs), 9-dot pattern pad with 3-min session
+   - [ ] Routines + streaks (morning routine in the kid mockup)
 9. [ ] Voice: Whisper benchmark on the mini PC, then mic in the UI
