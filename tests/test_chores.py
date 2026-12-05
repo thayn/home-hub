@@ -383,3 +383,41 @@ def test_evening_claim_released_next_morning_with_household_clock():
     t["now"] = datetime(2020, 3, 3, 7, 0)  # next morning, household time
     e.refresh(e.today())
     assert [p["id"] for p in e.kid_day("jo", e.today())["pool"]] == [aid]
+
+
+# ------------------------------------------------------------------- reward goal
+
+
+def test_goal_suggests_until_chosen_then_tracks(eng):
+    eng.refresh(MON)
+    late = eng.add_reward("Stay up late", 25, ["alex"])
+    movie = eng.add_reward("Pick the movie", 60, ["alex"])
+    g = eng.goal("alex")
+    assert g["name"] == "Stay up late" and not g["chosen"] and g["have"] == 0
+    eng.set_goal("alex", movie)
+    earn(eng, "alex", 30)
+    g = eng.goal("alex")
+    assert (g["name"], g["chosen"], g["have"], g["cost"], g["ready"]) == ("Pick the movie", True, 30, 60, False)
+    eng.set_goal("alex", late)
+    assert eng.goal("alex")["ready"]
+
+
+def test_goal_counts_waiting_and_rejects_unavailable(eng):
+    eng.refresh(MON)
+    movie = eng.add_reward("Pick the movie", 60, ["alex"])
+    only_jo = eng.add_reward("Jo's treat", 10, ["jo"])
+    with pytest.raises(ChoreError, match="isn't available"):
+        eng.set_goal("alex", only_jo)
+    eng.set_goal("alex", movie)
+    cid = eng.add_chore("Dishes", frequency="one_time", assignment="fixed", person="alex",
+                        due_date=MON, amount=4)
+    eng.plan_day(MON)
+    aid = eng.db.execute("SELECT id FROM assignments WHERE chore_id = ?", (cid,)).fetchone()[0]
+    eng.mark_done(aid, "alex", MON)
+    assert eng.goal("alex")["waiting"] == 4 and eng.goal("alex")["have"] == 0
+    eng.set_goal("alex", None)
+    assert not eng.goal("alex")["chosen"]
+
+
+def test_no_rewards_no_goal(eng):
+    assert eng.goal("alex") is None
