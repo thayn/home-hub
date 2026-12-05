@@ -301,8 +301,8 @@ def test_deactivate_removes_future_open_assignments(eng):
                         weekdays=EVERY_DAY, amount=3)
     eng.refresh(MON)  # plans today + tomorrow
     eng.deactivate_chore(cid)
-    days = [r["day"] for r in eng.db.execute("SELECT day FROM assignments")]
-    assert days == [MON.isoformat()]
+    # Unchecked copies for today and tomorrow both go (today's used to linger: bug).
+    assert eng.db.execute("SELECT COUNT(*) FROM assignments").fetchone()[0] == 0
     assert eng.chores() == []
 
 
@@ -468,3 +468,53 @@ def test_legacy_single_person_fixed_chore_still_planned(eng):
     eng.refresh(MON)
     assert "Old chore" in mine(eng, "jo")
     assert next(c for c in eng.chores() if c["name"] == "Old chore")["members"] == ["jo"]
+
+
+# ------------------------------------------------------------- removing chores
+
+
+def test_removed_chore_leaves_todays_kid_page(eng):
+    cid = eng.add_chore("Dishes", frequency="recurring", assignment="fixed",
+                        members=["alex", "jo"], weekdays=EVERY_DAY, amount=3)
+    eng.refresh(MON)
+    eng.mark_done(mine(eng, "jo")["Dishes"]["id"], "jo", MON)  # Jo already did it
+    eng.deactivate_chore(cid)
+    eng.refresh(MON)
+    assert "Dishes" not in mine(eng, "alex")                    # unchecked copy gone
+    assert mine(eng, "jo")["Dishes"]["status"] == "done"        # done copy kept…
+    assert [c["name"] for c in eng.approvals()["chores"]] == ["Dishes"]  # …and approvable
+    assert eng.kid_day("alex", MON)["chores_left"] == 0         # no longer blocks extras
+
+
+def test_removed_extra_disappears_even_if_claimed(eng):
+    cid = eng.add_chore("Garage", frequency="one_time", assignment="pool", amount=8)
+    eng.refresh(MON)
+    aid = eng.kid_day("sam", MON)["pool"][0]["id"]
+    eng.claim(aid, "sam", MON)
+    eng.deactivate_chore(cid)
+    assert "Garage" not in mine(eng, "sam")
+    assert eng.kid_day("jo", MON)["pool"] == []
+
+
+def test_chores_removed_before_the_fix_are_cleaned_up(eng):
+    cid = eng.add_chore("Dishes", frequency="recurring", assignment="fixed", person="alex",
+                        weekdays=EVERY_DAY, amount=3)
+    eng.refresh(MON)
+    # Old behaviour: chore marked inactive but today's copy left behind.
+    eng.db.execute("UPDATE chores SET active = 0 WHERE id = ?", (cid,))
+    assert "Dishes" in mine(eng, "alex")
+    eng.refresh(MON)
+    assert "Dishes" not in mine(eng, "alex")
+
+
+def test_past_history_of_removed_chore_kept(eng):
+    cid = eng.add_chore("Dishes", frequency="recurring", assignment="fixed", person="alex",
+                        weekdays=EVERY_DAY, amount=3)
+    eng.refresh(MON)
+    tue = MON + timedelta(1)
+    eng.clock["today"] = tue
+    eng.refresh(tue)
+    eng.deactivate_chore(cid)
+    statuses = [r[0] for r in eng.db.execute(
+        "SELECT status FROM assignments WHERE chore_id = ? AND day = ?", (cid, MON.isoformat()))]
+    assert statuses == ["expired"]

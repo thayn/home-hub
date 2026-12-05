@@ -283,11 +283,18 @@ class ChoreEngine:
 
     def deactivate_chore(self, chore_id: int) -> None:
         self.db.execute("UPDATE chores SET active = 0 WHERE id = ?", (chore_id,))
-        # Future, untouched assignments disappear; history stays.
+        self._clear_removed()
+
+    def _clear_removed(self) -> None:
+        """Drop unfinished copies of removed chores: today's and later ones, and any
+        posted or claimed extra. Copies a kid already checked off stay, so a parent
+        can still approve them and nobody loses points for work done; past days
+        are history and stay too."""
         self.db.execute(
-            "DELETE FROM assignments WHERE chore_id = ? AND status = 'open'"
-            " AND (day > ? OR person IS NULL)",
-            (chore_id, self.today().isoformat()),
+            "DELETE FROM assignments WHERE status IN ('open', 'rejected')"
+            " AND chore_id IN (SELECT id FROM chores WHERE active = 0)"
+            " AND (day >= ? OR chore_id IN (SELECT id FROM chores WHERE assignment = 'pool'))",
+            (self.today().isoformat(),),
         )
 
     def set_away(self, person: str, day: date, away: bool = True) -> None:
@@ -434,6 +441,7 @@ class ChoreEngine:
 
     def refresh(self, today: date) -> None:
         """Close the past, plan today and tomorrow. Called lazily; no cron needed."""
+        self._clear_removed()  # also heals chores removed before this fix
         self.close_days_before(today)
         self.plan_day(today)
         self.plan_day(today + timedelta(days=1))
