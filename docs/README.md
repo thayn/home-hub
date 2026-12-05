@@ -24,5 +24,7 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
    - [x] Screens: kid view (chores, extras with lock, spending stars on rewards),
          approvals card on Home, parent setup (chores, extras library, rewards,
          balances/pay-outs), 9-dot pattern pad with 3-min session
+   - [x] Full calendar page: month grid + selected-day list, week list,
+         person filter, event details
    - [ ] Routines + streaks (morning routine in the kid mockup)
 9. [ ] Voice: Whisper benchmark on the mini PC, then mic in the UI

@@ -62,3 +62,19 @@ def test_ui_is_served(monkeypatch):
         r = c.get("/")
     assert r.status_code == 200
     assert "Home hub" in r.text
+
+
+@respx.mock
+def test_agenda_from_a_given_start_day(monkeypatch):
+    route = respx.get(f"{HA}/api/calendars/{CAL}").mock(
+        return_value=httpx.Response(200, json=[
+            {"summary": "Recital #sam", "start": {"dateTime": "2027-01-15T18:00:00-08:00"},
+             "end": {"dateTime": "2027-01-15T19:00:00-08:00"}}]))
+    with make_client(monkeypatch) as c:
+        body = c.get("/api/agenda?start=2027-01-01&days=42").json()
+        assert c.get("/api/agenda?start=2027-01-01&days=43").status_code == 422
+    assert len(body["days"]) == 42 and body["days"][0]["date"] == "2027-01-01"
+    day15 = next(d for d in body["days"] if d["date"] == "2027-01-15")
+    assert [e["title"] for e in day15["events"]] == ["Recital"]
+    sent = route.calls[0].request.url.params
+    assert sent["start"].startswith("2027-01-01T00:00:00") and sent["end"].startswith("2027-02-12")
