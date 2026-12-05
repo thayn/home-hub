@@ -1,8 +1,9 @@
 """FastAPI app: serves the kitchen UI and a small JSON API."""
 
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -69,11 +70,19 @@ async def household() -> dict:
 
 
 @app.get("/api/agenda")
-async def agenda(days: int = Query(4, ge=1, le=14)) -> dict:
+async def agenda(
+    days: Annotated[int, Query(ge=1, le=42)] = 4,
+    start_day: Annotated[date | None, Query(alias="start")] = None,
+) -> dict:
+    """Events bucketed by local day: `days` days from `start` (default today).
+    42 days covers a full month grid (6 weeks)."""
     s = get_settings()
     h = app.state.household
     tz = ZoneInfo(s.tz)
-    start = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    if start_day is None:
+        start = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        start = datetime.combine(start_day, time(0), tzinfo=tz)
     end = start + timedelta(days=days)
     raw: dict[str, list[dict]] = {}
     for cal_id in h.calendars:

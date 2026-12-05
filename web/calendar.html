@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080, user-scalable=no">
+<title>Calendar</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  main { gap: 20px; }
+  header { display: flex; align-items: center; gap: 20px; }
+  header h1 { flex: 1; margin: 0; font-size: 44px; font-weight: 800; letter-spacing: -.5px; }
+  .nav { display: flex; align-items: center; gap: 12px; }
+  .navbtn { width: 64px; height: 64px; border-radius: 50%; border: 2px solid #E5E7EB; background: #fff;
+            display: flex; align-items: center; justify-content: center; color: #18212B; }
+  .today-btn { min-height: 64px; padding: 0 26px; border-radius: 32px; border: 2px solid #E5E7EB; background: #fff;
+               font-size: 22px; font-weight: 700; color: #18212B; }
+  .views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 6px;
+           border-radius: 36px; background: #E5E7EB; width: 360px; }
+  .views button { min-height: 56px; border-radius: 28px; border: 0; background: transparent;
+                  font-size: 22px; font-weight: 800; color: #18212B; }
+  .views button[aria-pressed="true"] { background: #fff; }
+  .bar2 { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  .people { display: flex; gap: 8px; }
+  .pbtn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; width: 84px;
+          border-radius: 18px; border: 3px solid transparent; background: transparent; color: #18212B; }
+  .pbtn[aria-pressed="true"] { background: #fff; }
+  .pbtn .avatar { width: 52px; height: 52px; font-size: 22px; }
+  .pbtn span:last-child { font-size: 17px; font-weight: 600; }
+
+  /* month */
+  .dow { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-bottom: 6px; }
+  .dow div { text-align: center; font-size: 18px; font-weight: 800; color: #4B5563; letter-spacing: 1px; }
+  .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  .cell { min-height: 150px; border-radius: 14px; background: #F9FAFB; border: 2px solid transparent; padding: 8px;
+          display: flex; flex-direction: column; gap: 4px; text-align: left; color: #18212B; overflow: hidden; }
+  .cell.other { opacity: .45; }
+  .cell[aria-pressed="true"] { border-color: #18212B; background: #fff; }
+  .cell .num { font-size: 20px; font-weight: 800; width: 36px; height: 36px; border-radius: 50%;
+               display: flex; align-items: center; justify-content: center; }
+  .cell.today .num { background: #18212B; color: #fff; }
+  .chip { display: flex; align-items: center; gap: 5px; font-size: 15px; font-weight: 600; white-space: nowrap;
+          overflow: hidden; text-overflow: ellipsis; border-radius: 6px; padding: 1px 4px; }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .chip.allday { color: #fff; }
+  .more { font-size: 15px; font-weight: 700; color: #4B5563; padding-left: 4px; }
+
+  /* lists (selected day, week) */
+  .dayhead { font-size: 22px; font-weight: 800; letter-spacing: 1px; color: #4B5563; text-transform: uppercase;
+             margin: 18px 0 4px; display: flex; gap: 12px; align-items: baseline; }
+  .dayhead.today { color: #18212B; }
+  .dayhead small { font-size: 18px; font-weight: 700; color: #0F766E; letter-spacing: 0; text-transform: none; }
+  .ev { display: flex; align-items: center; gap: 22px; width: 100%; padding: 12px 0; border: 0;
+        border-top: 1px solid #E5E7EB; background: none; text-align: left; color: #18212B; }
+  .ev .t { width: 128px; flex: none; font-size: 24px; font-weight: 700; color: #374151; }
+  .ev .b { width: 8px; align-self: stretch; border-radius: 4px; flex: none; }
+  .ev .what { flex: 1; min-width: 0; }
+  .ev .title { font-size: 26px; font-weight: 600; }
+  .ev .who { font-size: 19px; color: #4B5563; margin-top: 2px; }
+  .none { font-size: 21px; color: #6B7280; padding: 10px 0; border-top: 1px solid #E5E7EB; }
+
+  /* details */
+  .sheet { position: fixed; inset: 0; background: rgba(24, 33, 43, .45); z-index: 35; display: flex;
+           align-items: flex-end; justify-content: center; }
+  .sheet-box { width: 1080px; background: #fff; border-radius: 36px 36px 0 0; padding: 40px 56px 56px;
+               display: flex; flex-direction: column; gap: 14px; }
+  .sheet-box h3 { margin: 0; font-size: 38px; font-weight: 800; }
+  .sheet-box .line { font-size: 26px; color: #374151; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="back" href="/" aria-label="Back to home">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <h1 id="title"></h1>
+    <div class="nav">
+      <button class="navbtn" id="prev" type="button" aria-label="Previous">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <button class="today-btn" id="today" type="button">Today</button>
+      <button class="navbtn" id="next" type="button" aria-label="Next">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="bar2">
+    <div class="views" role="group" aria-label="View">
+      <button type="button" data-view="month">Month</button>
+      <button type="button" data-view="week">Week</button>
+    </div>
+    <nav class="people" id="people" aria-label="Show events for"></nav>
+  </div>
+
+  <section class="card" id="month-card">
+    <div class="dow"><div>SUN</div><div>MON</div><div>TUE</div><div>WED</div><div>THU</div><div>FRI</div><div>SAT</div></div>
+    <div class="grid" id="grid"></div>
+  </section>
+  <section class="card" id="list-card"><div id="list"></div></section>
+</main>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <h3 id="sheet-title"></h3>
+    <div class="line" id="sheet-when"></div>
+    <div class="line" id="sheet-who"></div>
+    <div class="line" id="sheet-where"></div>
+    <div style="display:flex;justify-content:flex-end"><button class="btn" id="sheet-close" type="button">Close</button></div>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script>
+  // All event text is untrusted: textContent only.
+  const { el } = Hub;
+  const FAMILY_COLOR = '#475569';
+  const q = new URLSearchParams(location.search);
+  let view = q.get('view') === 'week' ? 'week' : 'month';
+  let active = q.get('person') || 'family';
+  let anchor = startOfDay(new Date());     // the shown month/week contains this day
+  let selected = startOfDay(new Date());   // month view: day listed under the grid
+  let household = { people: [] };
+  let days = [];                           // [{date, events}]
+  let loadSeq = 0;
+
+  function startOfDay(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+  function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const sameDay = (a, b) => iso(a) === iso(b);
+  const byId = (id) => household.people.find((p) => p.id === id);
+  const colorOf = (ids) => (ids.length ? (byId(ids[0]) || {}).color || FAMILY_COLOR : FAMILY_COLOR);
+  const whoOf = (ids) => (ids.length ? ids.map((i) => (byId(i) || { name: i }).name).join(', ') : 'Family');
+  const fmtTime = (s) => new Date(s).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const visible = (e) => active === 'family' || e.people.length === 0 || e.people.includes(active);
+
+  function range() {
+    if (view === 'month') {
+      const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+      return { start: addDays(first, -first.getDay()), n: 42 };   // 6 Sunday-start weeks
+    }
+    return { start: addDays(anchor, -anchor.getDay()), n: 7 };
+  }
+
+  async function load() {
+    const seq = ++loadSeq;
+    const { start, n } = range();
+    const r = await Hub.api(`/api/agenda?start=${iso(start)}&days=${n}`);
+    if (seq !== loadSeq) return;                 // a newer navigation won
+    if (!r.ok) { Hub.toast('Couldn’t load the calendar'); return; }
+    days = r.data.days;
+    render();
+  }
+
+  function render() {
+    const title = document.getElementById('title');
+    const { start } = range();
+    title.textContent = view === 'month'
+      ? anchor.toLocaleDateString([], { month: 'long', year: 'numeric' })
+      : `Week of ${start.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+    for (const b of document.querySelectorAll('.views button')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+    document.getElementById('month-card').hidden = view !== 'month';
+    renderPeople();
+    if (view === 'month') renderMonth();
+    renderList();
+  }
+
+  function renderPeople() {
+    const nav = document.getElementById('people');
+    nav.replaceChildren();
+    for (const p of [...household.people, { id: 'family', name: 'Family', color: FAMILY_COLOR }]) {
+      const b = el('button', 'pbtn'); b.type = 'button';
+      b.setAttribute('aria-pressed', String(active === p.id));
+      if (active === p.id) b.style.borderColor = p.color;
+      const a = el('span', 'avatar', p.id === 'family' ? 'All' : p.name[0]); a.style.background = p.color;
+      if (p.id === 'family') a.style.fontSize = '17px';
+      b.append(a, el('span', '', p.name));
+      b.addEventListener('click', () => { active = p.id; render(); });
+      nav.append(b);
+    }
+  }
+
+  function renderMonth() {
+    const grid = document.getElementById('grid');
+    grid.replaceChildren();
+    const today = startOfDay(new Date());
+    for (const d of days) {
+      const date = new Date(d.date + 'T12:00:00');
+      const evs = d.events.filter(visible);
+      const cell = el('button', 'cell'); cell.type = 'button';
+      if (date.getMonth() !== anchor.getMonth()) cell.classList.add('other');
+      if (sameDay(date, today)) cell.classList.add('today');
+      cell.setAttribute('aria-pressed', String(sameDay(date, selected)));
+      cell.setAttribute('aria-label', `${date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}, ${evs.length} events`);
+      cell.append(el('span', 'num', String(date.getDate())));
+      const MAX = 3;
+      for (const e of evs.slice(0, evs.length > MAX ? MAX - 1 : MAX)) {
+        const c = el('span', 'chip' + (e.all_day ? ' allday' : ''));
+        if (e.all_day) c.style.background = colorOf(e.people);
+        else { const dot = el('i'); dot.style.background = colorOf(e.people); c.append(dot); }
+        c.append(document.createTextNode(e.title));
+        cell.append(c);
+      }
+      if (evs.length > MAX) cell.append(el('span', 'more', `+${evs.length - (MAX - 1)} more`));
+      cell.addEventListener('click', () => { selected = startOfDay(date); render(); });
+      grid.append(cell);
+    }
+  }
+
+  function eventRow(e) {
+    const b = el('button', 'ev'); b.type = 'button';
+    const bar = el('span', 'b'); bar.style.background = colorOf(e.people);
+    const what = el('span', 'what');
+    what.append(el('div', 'title', e.title), el('div', 'who', whoOf(e.people) + (e.location ? ` · ${e.location}` : '')));
+    b.append(el('span', 't', e.all_day ? 'All day' : fmtTime(e.start)), bar, what);
+    b.addEventListener('click', () => showEvent(e));
+    return b;
+  }
+
+  function renderList() {
+    const box = document.getElementById('list');
+    box.replaceChildren();
+    const today = startOfDay(new Date());
+    const shownDays = view === 'month' ? days.filter((d) => d.date === iso(selected)) : days;
+    for (const d of shownDays) {
+      const date = new Date(d.date + 'T12:00:00');
+      const head = el('div', 'dayhead' + (sameDay(date, today) ? ' today' : ''),
+        date.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }));
+      if (sameDay(date, today)) head.append(el('small', '', 'Today'));
+      box.append(head);
+      const evs = d.events.filter(visible);
+      if (!evs.length) box.append(el('div', 'none', 'Nothing on the calendar'));
+      for (const e of evs) box.append(eventRow(e));
+    }
+    if (box.firstChild) box.firstChild.style.marginTop = '0';
+  }
+
+  function showEvent(e) {
+    document.getElementById('sheet-title').textContent = e.title;
+    const start = new Date(e.all_day ? e.start + 'T12:00:00' : e.start);
+    const day = start.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    document.getElementById('sheet-when').textContent = e.all_day
+      ? `${day} · All day` : `${day} · ${fmtTime(e.start)} – ${fmtTime(e.end)}`;
+    document.getElementById('sheet-who').textContent = `For: ${whoOf(e.people)}`;
+    const where = document.getElementById('sheet-where');
+    where.textContent = e.location ? `Where: ${e.location}` : '';
+    where.hidden = !e.location;
+    document.getElementById('sheet').hidden = false;
+  }
+  document.getElementById('sheet-close').addEventListener('click', () => { document.getElementById('sheet').hidden = true; });
+  document.getElementById('sheet').addEventListener('click', (ev) => {
+    if (ev.target.id === 'sheet') ev.currentTarget.hidden = true;
+  });
+
+  function move(n) {
+    if (view === 'month') {
+      anchor = new Date(anchor.getFullYear(), anchor.getMonth() + n, 1);
+      const t = startOfDay(new Date());
+      // Show today's events under the grid in the current month, else the 1st's.
+      selected = (t.getFullYear() === anchor.getFullYear() && t.getMonth() === anchor.getMonth()) ? t : anchor;
+    } else {
+      anchor = addDays(anchor, 7 * n);
+    }
+    load();
+  }
+  document.getElementById('prev').addEventListener('click', () => move(-1));
+  document.getElementById('next').addEventListener('click', () => move(1));
+  document.getElementById('today').addEventListener('click', () => {
+    anchor = startOfDay(new Date()); selected = startOfDay(new Date()); load();
+  });
+  for (const b of document.querySelectorAll('.views button')) {
+    b.addEventListener('click', () => {
+      if (view === b.dataset.view) return;
+      view = b.dataset.view;
+      if (view === 'week') anchor = selected; else selected = anchor;
+      load();
+    });
+  }
+
+  (async () => {
+    const h = await Hub.api('/api/household');
+    if (h.ok) household = h.data;
+    load();
+  })();
+  setInterval(load, 5 * 60 * 1000);
+  // Idle for 3 minutes → back to Home.
+  let idle = setTimeout(() => (location.href = '/'), 3 * 60 * 1000);
+  document.addEventListener('pointerdown', () => {
+    clearTimeout(idle); idle = setTimeout(() => (location.href = '/'), 3 * 60 * 1000);
+  });
+</script>
+</body>
+</html>

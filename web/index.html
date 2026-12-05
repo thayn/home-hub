@@ -75,6 +75,7 @@
   .hdr-right { display: flex; flex-direction: column; align-items: flex-end; gap: 14px; }
   .gear { width: 60px; height: 60px; border-radius: 50%; background: #fff; display: flex;
           align-items: center; justify-content: center; color: #374151; text-decoration: none; }
+  .callink { font-size: 22px; font-weight: 700; color: #0F766E; text-decoration: none; padding: 8px 0 8px 16px; }
   .kidgo { display: none; align-items: center; justify-content: space-between; gap: 16px;
            min-height: 76px; padding: 0 32px; border-radius: 28px; background: #fff; text-decoration: none;
            color: #18212B; font-size: 28px; font-weight: 700; border-left: 10px solid var(--kid, #475569); }
@@ -110,7 +111,7 @@
   <a class="kidgo" id="kidgo" href="#"><span id="kidgo-text"></span><small id="kidgo-left"></small></a>
 
   <section class="card">
-    <h2>Today <small id="count"></small></h2>
+    <h2>Today <span><small id="count"></small><a class="callink" id="cal-today" href="calendar.html">Calendar →</a></span></h2>
     <div id="today"><p class="muted">Loading…</p></div>
   </section>
 
@@ -120,7 +121,7 @@
   </section>
 
   <section class="card">
-    <h2>Next few days</h2>
+    <h2>Next few days <a class="callink" id="cal-week" href="calendar.html?view=week">Calendar →</a></h2>
     <div id="upcoming"></div>
   </section>
   <section class="card" id="shop" hidden>
@@ -173,6 +174,9 @@
 
   function pick(id) {
     active = id;
+    const who = id === 'family' ? '' : `person=${encodeURIComponent(id)}`;
+    document.getElementById('cal-today').href = `calendar.html${who ? '?' + who : ''}`;
+    document.getElementById('cal-week').href = `calendar.html?view=week${who ? '&' + who : ''}`;
     clearTimeout(resetTimer);
     if (id !== 'family') resetTimer = setTimeout(() => pick('family'), RESET_MS);
     renderPeople(); renderDays(); tick(); renderKidGo(); showShop();
