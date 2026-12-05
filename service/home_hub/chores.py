@@ -6,8 +6,10 @@ agents switched off. Agents (later) call these same functions.
 Model (see design notes, "Chores — model"):
 
 - A **chore** is either *scheduled* — recurring on weekdays or one-time on a
-  date, given to a fixed kid or shared among kids — or a **pool** chore (an
-  "extra"), which is never scheduled.
+  date — or a **pool** chore (an "extra"), which is never scheduled. A scheduled
+  chore is either **assigned** ("fixed": every kid picked gets their own copy,
+  e.g. "Make bed" for all three) or **shared** (one copy a day, handed to one of
+  the kids picked by the balancer).
 - Scheduled chores get daily **assignments**, created lazily and idempotently by
   ``plan_day``. Shared chores use a balanced shuffle: the kid with the fewest
   possible points over the past week gets it; ties avoid yesterday's holder,
@@ -50,7 +52,7 @@ CREATE TABLE IF NOT EXISTS chores (
     amount      INTEGER NOT NULL CHECK (amount > 0),   -- points, or cents
     weekdays    TEXT NOT NULL DEFAULT '',              -- recurring: '0123456' (Mon=0)
     due_date    TEXT,                                  -- one_time: YYYY-MM-DD
-    person      TEXT,                                  -- fixed: the kid
+    person      TEXT,                                  -- legacy single-kid fixed chores
     active      INTEGER NOT NULL DEFAULT 1,
     created_at  TEXT NOT NULL
 );
@@ -182,9 +184,12 @@ class ChoreEngine:
         else:
             raise ChoreError(f"Unknown frequency {frequency!r}.")
         if assignment == "fixed":
-            if person not in self.roster.kids:
-                raise ChoreError("Pick which kid this chore belongs to.")
-            members = []
+            # Each kid picked gets their own copy. `person` still accepted for one kid.
+            picked = list(members or []) + ([person] if person else [])
+            members = [m for m in dict.fromkeys(picked) if m in self.roster.kids]
+            if not members:
+                raise ChoreError("Pick at least one kid for this chore.")
+            person = None
         elif assignment == "shared":
             members = [m for m in dict.fromkeys(members or []) if m in self.roster.kids]
             if len(members) < 2:
@@ -296,8 +301,7 @@ class ChoreEngine:
         out = []
         for r in rows:
             c = dict(r)
-            c["members"] = [m["person"] for m in self.db.execute(
-                "SELECT person FROM chore_members WHERE chore_id = ? ORDER BY person", (r["id"],))]
+            c["members"] = self._members(r)
             out.append(c)
         return out
 
@@ -305,6 +309,14 @@ class ChoreEngine:
 
     def _chore(self, chore_id: int) -> sqlite3.Row:
         return self.db.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
+
+    def _members(self, chore: sqlite3.Row) -> list[str]:
+        """Kids on a chore, in roster order. Legacy fixed chores stored one `person`."""
+        rows = {m["person"] for m in self.db.execute(
+            "SELECT person FROM chore_members WHERE chore_id = ?", (chore["id"],))}
+        if not rows and chore["person"]:
+            rows = {chore["person"]}
+        return [k for k in self.roster.kids if k in rows]
 
     def _is_away(self, person: str, day: date) -> bool:
         return self.db.execute(
@@ -350,16 +362,25 @@ class ChoreEngine:
     def _plan_chore(self, chore: sqlite3.Row, day: date) -> None:
         if not self._due(chore, day):
             return
+        mode = chore["assignment"]
+        if mode == "fixed":
+            # One copy per kid; idempotent per (chore, day, kid).
+            for kid in self._members(chore):
+                if self._is_away(kid, day) or self.db.execute(
+                    "SELECT 1 FROM assignments WHERE chore_id = ? AND day = ? AND person = ?",
+                    (chore["id"], day.isoformat(), kid),
+                ).fetchone():
+                    continue
+                self.db.execute(
+                    "INSERT INTO assignments (chore_id, day, person) VALUES (?, ?, ?)",
+                    (chore["id"], day.isoformat(), kid),
+                )
+            return
         if self.db.execute(
             "SELECT 1 FROM assignments WHERE chore_id = ? AND day = ?", (chore["id"], day.isoformat())
         ).fetchone():
             return
-        mode = chore["assignment"]
-        if mode == "fixed":
-            person = chore["person"]
-            if self._is_away(person, day):
-                return
-        elif mode == "shared":
+        if mode == "shared":
             person = self._pick_for_shared(chore, day)
             if person is None:
                 return
