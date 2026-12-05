@@ -165,7 +165,13 @@
     active = id;
     clearTimeout(resetTimer);
     if (id !== 'family') resetTimer = setTimeout(() => pick('family'), RESET_MS);
-    renderPeople(); renderDays(); tick(); renderKidGo();
+    renderPeople(); renderDays(); tick(); renderKidGo(); showShop();
+  }
+
+  // Shopping is for grown-ups: hidden while a kid's avatar is selected.
+  function showShop() {
+    const p = byId(active);
+    document.getElementById('shop').hidden = lists.length === 0 || (p && p.role === 'child');
   }
 
   async function renderKidGo() {
@@ -349,7 +355,7 @@
       const r = await fetch('/api/lists');
       if (!r.ok) throw new Error('lists');
       lists = (await r.json()).lists;
-      document.getElementById('shop').hidden = lists.length === 0;
+      showShop();
       if (!lists.length) return;
       if (!lists.some((l) => l.id === currentList)) {
         currentList = (lists.find((l) => l.default) || lists[0]).id;
