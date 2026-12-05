@@ -45,6 +45,23 @@
   .mini { display: flex; align-items: center; gap: 14px; font-size: 24px; padding: 6px 0; }
   .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
   .mtime { width: 96px; flex: none; font-weight: 600; color: #374151; }
+  .shop-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+  .chip { min-height: 52px; padding: 0 22px; border-radius: 26px; border: 2px solid #E5E7EB;
+          background: #fff; font: inherit; font-size: 22px; font-weight: 700; color: #18212B; }
+  .chip[aria-pressed="true"] { background: #18212B; border-color: #18212B; color: #fff; }
+  .add { display: flex; gap: 12px; margin-bottom: 8px; }
+  .add input { flex: 1; min-width: 0; min-height: 60px; padding: 0 22px; border-radius: 30px;
+               border: 2px solid #E5E7EB; background: #F9FAFB; font: inherit; font-size: 24px; }
+  .add button { min-height: 60px; padding: 0 28px; border-radius: 30px; border: 0;
+                background: #18212B; color: #fff; font: inherit; font-size: 22px; font-weight: 700; }
+  .item { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 60px;
+          padding: 0; border: 0; border-top: 1px solid #E5E7EB; background: none;
+          font: inherit; font-size: 26px; color: #18212B; text-align: left; }
+  .box { width: 36px; height: 36px; border-radius: 9px; border: 3px solid #9CA3AF; flex: none;
+         display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; }
+  .item.done .box { background: #0F766E; border-color: #0F766E; }
+  .item.done .iname { color: #6B7280; text-decoration: line-through; }
   .offline { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
              background: #18212B; color: #fff; padding: 10px 20px; border-radius: 20px;
              font-size: 20px; display: none; }
@@ -70,6 +87,16 @@
   <section class="card">
     <h2>Next few days</h2>
     <div id="upcoming"></div>
+  </section>
+  <section class="card" id="shop" hidden>
+    <div class="shop-head"><h2>Shopping</h2><small class="muted">AnyList</small></div>
+    <div class="chips" id="chips" role="group" aria-label="Store"></div>
+    <form class="add" id="addform" autocomplete="off">
+      <label for="additem" style="position:absolute;left:-9999px">Add item</label>
+      <input id="additem" enterkeyhint="done" maxlength="200">
+      <button type="submit">Add</button>
+    </form>
+    <div id="items"></div>
   </section>
 </main>
 <div class="offline" id="offline">Can’t reach the hub service — retrying</div>
@@ -184,6 +211,97 @@
 
   tick(); setInterval(tick, 10000);
   load(); setInterval(load, 5 * 60 * 1000);
+  // --- Shopping -------------------------------------------------------------
+  let lists = [];
+  let currentList = null;
+  let items = [];
+
+  function renderChips() {
+    const box = document.getElementById('chips');
+    box.replaceChildren();
+    for (const l of lists) {
+      const b = el('button', 'chip', l.open == null ? l.name : `${l.name} ${l.open}`);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(l.id === currentList));
+      b.addEventListener('click', () => { currentList = l.id; renderChips(); loadItems(); });
+      box.append(b);
+    }
+    const cur = lists.find((l) => l.id === currentList);
+    document.getElementById('additem').placeholder = cur ? `+ Add to ${cur.name}` : '+ Add item';
+  }
+
+  function renderItems() {
+    const box = document.getElementById('items');
+    box.replaceChildren();
+    if (!items.length) box.append(el('p', 'muted', 'Nothing on this list.'));
+    // Open items, then at most 5 recently checked ones.
+    const shown = [...items.filter((i) => !i.done), ...items.filter((i) => i.done).slice(0, 5)];
+    for (const it of shown) {
+      const b = el('button', 'item' + (it.done ? ' done' : ''));
+      b.type = 'button';
+      b.append(el('span', 'box', it.done ? '✓' : ''), el('span', 'iname', it.name));
+      b.addEventListener('click', () => toggle(it));
+      box.append(b);
+    }
+  }
+
+  async function loadLists() {
+    try {
+      const r = await fetch('/api/lists');
+      if (!r.ok) throw new Error('lists');
+      lists = (await r.json()).lists;
+      document.getElementById('shop').hidden = lists.length === 0;
+      if (!lists.length) return;
+      if (!lists.some((l) => l.id === currentList)) {
+        currentList = (lists.find((l) => l.default) || lists[0]).id;
+      }
+      renderChips();
+      await loadItems();
+    } catch (err) { console.error(err); }
+  }
+
+  async function loadItems() {
+    const id = currentList;
+    const r = await fetch(`/api/lists/${encodeURIComponent(id)}/items`);
+    if (!r.ok || id !== currentList) return;   // ignore stale responses
+    items = (await r.json()).items;
+    renderItems();
+  }
+
+  async function toggle(it) {
+    if (!it.uid) return;                        // just added; HA hasn't assigned an id yet
+    it.done = !it.done;                         // optimistic
+    renderItems();
+    const r = await fetch(`/api/lists/${encodeURIComponent(currentList)}/items/${encodeURIComponent(it.uid)}`,
+      { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ done: it.done }) });
+    if (!r.ok) { it.done = !it.done; renderItems(); }
+    refreshCounts();
+  }
+
+  async function refreshCounts() {
+    const r = await fetch('/api/lists');
+    if (r.ok) { lists = (await r.json()).lists; renderChips(); }
+  }
+
+  document.getElementById('addform').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const input = document.getElementById('additem');
+    const name = input.value.trim();
+    if (!name) return;
+    items.unshift({ uid: '', name, done: false });  // optimistic
+    renderItems();
+    input.value = '';
+    input.blur();                                    // drop the on-screen keyboard
+    const r = await fetch(`/api/lists/${encodeURIComponent(currentList)}/items`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }) });
+    if (!r.ok) input.value = name;
+    await loadItems();                               // pick up HA's real uid
+    refreshCounts();
+  });
+
+  loadLists(); setInterval(loadLists, 60 * 1000);
 </script>
 </body>
 </html>

@@ -8,11 +8,12 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from .agenda import build_agenda
 from .config import get_settings
 from .ha import HomeAssistant
-from .household import load_household
+from .household import ShoppingList, load_household
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 
@@ -64,6 +65,78 @@ async def agenda(days: int = Query(4, ge=1, le=14)) -> dict:
         except httpx.HTTPError as exc:
             raise HTTPException(502, f"Home Assistant error for {cal_id}: {exc}") from exc
     return {"days": build_agenda(raw, h, start.date(), days, tz)}
+
+
+# --- Shopping lists -------------------------------------------------------
+# Only lists named in household.toml exist here. Anything else 404s before any
+# call reaches Home Assistant, so excluded AnyList lists are never fetched.
+
+
+def _list_or_404(list_id: str) -> ShoppingList:
+    sl = app.state.household.lists.get(list_id)
+    if sl is None:
+        raise HTTPException(404, "No such list")
+    return sl
+
+
+def _item(i: dict) -> dict:
+    return {"uid": i.get("uid", ""), "name": i.get("summary", ""),
+            "done": i.get("status") == "completed"}
+
+
+class NewItem(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class ItemState(BaseModel):
+    done: bool
+
+
+@app.get("/api/lists")
+async def lists() -> dict:
+    out = []
+    for sl in app.state.household.lists.values():
+        try:
+            items = await app.state.ha.todo_items(sl.entity_id)
+            count = sum(1 for i in items if i.get("status") != "completed")
+        except httpx.HTTPError:
+            count = None  # list unreachable; UI still shows the chip
+        out.append({"id": sl.id, "name": sl.name, "default": sl.default, "open": count})
+    return {"lists": out}
+
+
+@app.get("/api/lists/{list_id}/items")
+async def list_items(list_id: str) -> dict:
+    sl = _list_or_404(list_id)
+    try:
+        items = [_item(i) for i in await app.state.ha.todo_items(sl.entity_id)]
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Home Assistant error for {sl.name}: {exc}") from exc
+    items.sort(key=lambda i: i["done"])  # open first, HA order otherwise
+    return {"list": {"id": sl.id, "name": sl.name}, "items": items}
+
+
+@app.post("/api/lists/{list_id}/items", status_code=201)
+async def add_item(list_id: str, body: NewItem) -> dict:
+    sl = _list_or_404(list_id)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "Item name is empty")
+    try:
+        await app.state.ha.todo_add(sl.entity_id, name)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Home Assistant error for {sl.name}: {exc}") from exc
+    return {"ok": True}
+
+
+@app.patch("/api/lists/{list_id}/items/{uid}")
+async def set_item(list_id: str, uid: str, body: ItemState) -> dict:
+    sl = _list_or_404(list_id)
+    try:
+        await app.state.ha.todo_set_done(sl.entity_id, uid, body.done)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Home Assistant error for {sl.name}: {exc}") from exc
+    return {"ok": True}
 
 
 # UI last so /api routes win.
