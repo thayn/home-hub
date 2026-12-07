@@ -161,6 +161,21 @@ class Conversation:
     touched: float = field(default_factory=time.monotonic)
 
 
+def log_usage(db: sqlite3.Connection, model: str, usage: Any, at: datetime) -> None:
+    """Record one API call's tokens (shared by the assistant and recipe features)."""
+    if usage is None:
+        return
+    db.executescript(USAGE_SCHEMA)
+    db.execute(
+        "INSERT INTO agent_usage (at, model, input_tokens, output_tokens, cache_read, cache_write)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (at.isoformat(timespec="seconds"), model,
+         getattr(usage, "input_tokens", 0) or 0, getattr(usage, "output_tokens", 0) or 0,
+         getattr(usage, "cache_read_input_tokens", 0) or 0,
+         getattr(usage, "cache_creation_input_tokens", 0) or 0),
+    )
+
+
 class AgentError(Exception):
     pass
 
@@ -274,16 +289,8 @@ class Agent:
         return tools
 
     def _log_usage(self, usage: Any) -> None:
-        if self.db is None or usage is None:
-            return
-        self.db.execute(
-            "INSERT INTO agent_usage (at, model, input_tokens, output_tokens, cache_read, cache_write)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (self.hub.now().isoformat(timespec="seconds"), self.model,
-             getattr(usage, "input_tokens", 0) or 0, getattr(usage, "output_tokens", 0) or 0,
-             getattr(usage, "cache_read_input_tokens", 0) or 0,
-             getattr(usage, "cache_creation_input_tokens", 0) or 0),
-        )
+        if self.db is not None:
+            log_usage(self.db, self.model, usage, self.hub.now())
 
     async def ask(self, message: str, person: str, conversation_id: str | None = None) -> dict:
         c = self._conversation(conversation_id, person)

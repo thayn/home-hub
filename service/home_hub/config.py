@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     tz: str = "America/Los_Angeles"
     anthropic_api_key: str = ""  # empty = assistant switched off; the rest of the hub still works
     agent_model: str = "claude-sonnet-5-5"
+    recipes_allow_private: bool = False  # local testing only: lets recipe fetches reach the LAN
 
 
 @lru_cache

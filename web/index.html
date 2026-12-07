@@ -102,6 +102,10 @@
   .propose .yes { background: #18212B; color: #fff; }
   .propose .no { background: #fff; color: #18212B; }
   .ask .hint { color: #6B7280; font-size: 20px; margin: 6px 0 0; }
+  .reclink { display: flex; align-items: center; justify-content: space-between; text-decoration: none;
+             color: #18212B; font-size: 32px; font-weight: 800; }
+  .reclink small { font-size: 22px; font-weight: 500; color: #4B5563; margin-left: 12px; }
+  .reclink .go { font-size: 24px; font-weight: 700; color: #0F766E; }
   .offline { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
              background: #18212B; color: #fff; padding: 10px 20px; border-radius: 20px;
              font-size: 20px; display: none; }
@@ -162,6 +166,10 @@
     </form>
     <div id="items"></div>
   </section>
+
+  <a class="card reclink" id="reclink" href="recipes.html">
+    <span>Recipes<small id="reccount"></small></span><span class="go">Open →</span>
+  </a>
 </main>
 <script src="common.js"></script>
 <div class="offline" id="offline">Can’t reach the hub service — retrying</div>
@@ -212,7 +220,9 @@
   // Shopping is for grown-ups: hidden while a kid's avatar is selected.
   function showShop() {
     const p = byId(active);
-    document.getElementById('shop').hidden = lists.length === 0 || (p && p.role === 'child');
+    const kid = Boolean(p && p.role === 'child');
+    document.getElementById('shop').hidden = lists.length === 0 || kid;
+    document.getElementById('reclink').hidden = kid;
   }
 
   async function renderKidGo() {
@@ -553,6 +563,12 @@
 
   Hub.api('/api/agent/status').then((r) => {
     document.getElementById('ask').hidden = !(r.ok && r.data.enabled);
+  });
+
+  Hub.api('/api/recipes').then((r) => {
+    if (r.ok && r.data.recipes.length) {
+      document.getElementById('reccount').textContent = `${r.data.recipes.length} saved`;
+    }
   });
 
   loadLists(); setInterval(loadLists, 60 * 1000);

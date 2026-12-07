@@ -118,6 +118,24 @@ The assistant can read the calendar, the hub's lists and the kids' chores, and
 it can *propose* adding items to a list. Nothing changes until someone taps
 Confirm. Token use is logged in the hub database (`GET /api/agent/usage`).
 
+## Recipes
+
+The Recipes page works on its own for browsing and searching saved cards.
+Finding new ones (and reading recipes from blog posts) uses the same API key as
+the assistant.
+
+To bring in a WordPress food blog (one time; safe to re-run, it skips what it has
+already checked). Try a few posts first, then the rest:
+
+```bash
+# Proxmox → node hub → Shell → pct enter 100
+su - hub -c 'cd home-hub && .venv/bin/python -m home_hub.import_recipes https://www.moonlitkitchen.com --limit 10'
+su - hub -c 'cd home-hub && .venv/bin/python -m home_hub.import_recipes https://www.moonlitkitchen.com'
+```
+
+Recipe pictures are stored next to the database in `data/recipes/`, so the
+nightly container backup covers them too.
+
 ## Updating
 
 ```bash

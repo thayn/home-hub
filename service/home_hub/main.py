@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import chores
 from .agenda import build_agenda
-from .agent import Agent, Hub
+from .agent import Agent, Hub, log_usage
 from .agent_api import router as agent_router
 from .auth import ParentLock
 from .auth_api import router as auth_router
@@ -22,6 +22,8 @@ from .chores_api import router as chores_router
 from .config import get_settings
 from .ha import HomeAssistant
 from .household import ShoppingList, load_household
+from .recipes import Fetcher, RecipeFinder, RecipeStore
+from .recipes_api import router as recipes_router
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 
@@ -41,7 +43,18 @@ async def lifespan(app: FastAPI):
     conn = chores.connect(s.db_file)
     app.state.chores = chores.ChoreEngine(conn, roster, now=now_in(s.tz))
     app.state.lock = ParentLock(conn, roster.parents)
-    app.state.agent = _make_agent(s, conn) if s.anthropic_api_key else None
+    image_dir = Path("data" if s.db_file == ":memory:" else Path(s.db_file).parent) / "recipes"
+    app.state.recipes = RecipeStore(conn, image_dir, now=now_in(s.tz))
+    claude = None
+    if s.anthropic_api_key:
+        import anthropic  # only needed when the assistant is switched on
+
+        claude = anthropic.AsyncAnthropic(api_key=s.anthropic_api_key)
+    app.state.agent = _make_agent(s, conn, claude) if claude else None
+    app.state.recipe_finder = RecipeFinder(
+        claude, s.agent_model, Fetcher(allow_private=s.recipes_allow_private), app.state.recipes,
+        on_usage=lambda u: log_usage(conn, s.agent_model, u, now_in(s.tz)()),
+    ) if claude else None
     yield
     await app.state.ha.close()
 
@@ -50,12 +63,11 @@ app = FastAPI(title="home-hub", lifespan=lifespan)
 app.include_router(chores_router)
 app.include_router(auth_router)
 app.include_router(agent_router)
+app.include_router(recipes_router)
 
 
-def _make_agent(s, conn) -> Agent:
+def _make_agent(s, conn, claude) -> Agent:
     """The assistant gets the same functions the screens use — nothing more."""
-    import anthropic  # only needed when the assistant is switched on
-
     eng = app.state.chores
 
     async def agenda_days(start: date, days: int) -> list[dict]:
@@ -77,7 +89,7 @@ def _make_agent(s, conn) -> Agent:
 
     hub = Hub(household=app.state.household, agenda=agenda_days, lists=all_lists,
               list_items=items_of, add_items=add_items, kid_day=kid_day, now=eng.now)
-    return Agent(anthropic.AsyncAnthropic(api_key=s.anthropic_api_key), hub, db=conn,
+    return Agent(claude, hub, db=conn,
                  model=s.agent_model)
 
 
