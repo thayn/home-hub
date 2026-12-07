@@ -1,6 +1,5 @@
 from collections import Counter
 from datetime import date, datetime, timedelta
-from itertools import pairwise
 
 import pytest
 from home_hub.chores import ChoreEngine, ChoreError, Roster, connect
@@ -77,31 +76,58 @@ def test_one_time_lands_on_its_date(eng):
     assert "Rake leaves" in mine(eng, "jo", MON + timedelta(2))
 
 
-def test_shared_chores_balance_points_over_two_weeks(eng):
+def who_had(e, name):
+    return [r["person"] for r in e.db.execute(
+        "SELECT a.person FROM assignments a JOIN chores c ON c.id = a.chore_id"
+        " WHERE c.name = ? ORDER BY a.day", (name,))]
+
+
+def test_shared_chore_rotates_in_household_order(eng):
+    eng.add_chore("Dishes", frequency="recurring", assignment="shared",
+                  members=["jo", "alex", "sam"], weekdays=EVERY_DAY, amount=3)
+    for i in range(7):
+        eng.plan_day(MON + timedelta(i))
+    assert who_had(eng, "Dishes") == ["alex", "sam", "jo", "alex", "sam", "jo", "alex"]
+
+
+def test_several_shared_chores_stay_spread_out(eng):
+    for name in ("Dishes", "Trash", "Table"):
+        eng.add_chore(name, frequency="recurring", assignment="shared",
+                      members=list(KIDS), weekdays=EVERY_DAY, amount=2)
+    for i in range(9):
+        eng.plan_day(MON + timedelta(i))
+    for i in range(9):
+        day = (MON + timedelta(i)).isoformat()
+        kids = [r["person"] for r in eng.db.execute(
+            "SELECT person FROM assignments WHERE day = ?", (day,))]
+        assert sorted(kids) == sorted(KIDS)  # one each, every day
+    assert Counter(who_had(eng, "Dishes")) == {"alex": 3, "sam": 3, "jo": 3}
+
+
+def test_rotation_only_counts_days_the_chore_is_due(eng):
+    eng.add_chore("Mow", frequency="recurring", assignment="shared",
+                  members=["alex", "sam"], weekdays="5", amount=5)  # Saturdays
+    for i in range(21):
+        eng.plan_day(MON + timedelta(i))
+    assert who_had(eng, "Mow") == ["alex", "sam", "alex"]
+
+
+def test_away_kid_is_skipped_and_rotation_continues(eng):
     eng.add_chore("Dishes", frequency="recurring", assignment="shared",
                   members=list(KIDS), weekdays=EVERY_DAY, amount=3)
-    eng.add_chore("Trash", frequency="recurring", assignment="shared",
-                  members=list(KIDS), weekdays=EVERY_DAY, amount=2)
-    eng.add_chore("Table", frequency="recurring", assignment="shared",
-                  members=list(KIDS), weekdays=EVERY_DAY, amount=1)
-    for i in range(14):
+    eng.set_away("sam", MON + timedelta(1))
+    for i in range(4):
         eng.plan_day(MON + timedelta(i))
-    pts = Counter()
-    for r in eng.db.execute(
-        "SELECT a.person, c.amount FROM assignments a JOIN chores c ON c.id = a.chore_id"
-    ):
-        pts[r["person"]] += r["amount"]
-    assert sum(pts.values()) == 14 * 6
-    assert max(pts.values()) - min(pts.values()) <= 3  # within one chore's worth
+    assert who_had(eng, "Dishes") == ["alex", "jo", "alex", "sam"]
 
 
-def test_shared_avoids_same_kid_two_days_running(eng):
-    eng.add_chore("Dishes", frequency="recurring", assignment="shared",
-                  members=["alex", "sam"], weekdays=EVERY_DAY, amount=3)
-    for i in range(10):
-        eng.plan_day(MON + timedelta(i))
-    who = [r["person"] for r in eng.db.execute("SELECT person FROM assignments ORDER BY day")]
-    assert all(a != b for a, b in pairwise(who))
+def test_removed_member_restarts_cleanly(eng):
+    cid = eng.add_chore("Dishes", frequency="recurring", assignment="shared",
+                        members=["alex", "sam"], weekdays=EVERY_DAY, amount=3)
+    eng.plan_day(MON)
+    eng.db.execute("UPDATE rotation SET last = 'gone' WHERE chore_id = ?", (cid,))
+    eng.plan_day(MON + timedelta(1))
+    assert who_had(eng, "Dishes")[1] in ("alex", "sam")
 
 
 def test_plan_is_reproducible(eng):
@@ -111,7 +137,7 @@ def test_plan_is_reproducible(eng):
                     members=list(KIDS), weekdays=EVERY_DAY, amount=3)
         for i in range(5):
             e.plan_day(MON + timedelta(i))
-        return [r["person"] for r in e.db.execute("SELECT person FROM assignments ORDER BY day")]
+        return who_had(e, "Dishes")
     assert run() == run()
 
 

@@ -11,9 +11,10 @@ Model (see design notes, "Chores — model"):
   e.g. "Make bed" for all three) or **shared** (one copy a day, handed to one of
   the kids picked by the balancer).
 - Scheduled chores get daily **assignments**, created lazily and idempotently by
-  ``plan_day``. Shared chores use a balanced shuffle: the kid with the fewest
-  possible points over the past week gets it; ties avoid yesterday's holder,
-  then break by a seeded random, so a day's plan is reproducible.
+  ``plan_day``. Shared chores **rotate**: each time one is due it goes to the
+  next kid in household order after whoever had it last, skipping anyone away.
+  A chore's first turn goes to the kid with the fewest shared chores that day, so
+  several chores among the same kids start (and stay) spread out.
 - **Pool chores form a library.** A parent *posts* one; it stays open until it's
   completed — no daily expiry. A kid who claims it but doesn't finish by the end
   of the day loses the claim and it goes back to unclaimed. Once approved it
@@ -30,7 +31,6 @@ Model (see design notes, "Chores — model"):
 
 from __future__ import annotations
 
-import random
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -39,7 +39,6 @@ from datetime import date, datetime, timedelta
 # Tunable rules (open decisions in the design notes; defaults chosen 2026-12-04).
 MAX_OPEN_POOL_CLAIMS = 1  # a kid finishes a claimed extra before claiming another
 POST_POOL_ON_CREATE = True  # a newly added pool chore is posted (claimable) straight away
-BALANCE_WINDOW_DAYS = 7  # shared chores balance possible points over this window
 REJECT_REOPENS = True  # a rejected chore goes back to open for a redo
 
 SCHEMA = """
@@ -74,6 +73,12 @@ CREATE TABLE IF NOT EXISTS assignments (
     decided_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS assignments_day ON assignments (day, person);
+-- Shared-chore rotation: who had each chore last. Kept apart from assignment
+-- history so the rotation can start fresh (e.g. after switching from shuffling).
+CREATE TABLE IF NOT EXISTS rotation (
+    chore_id INTEGER PRIMARY KEY REFERENCES chores(id),
+    last     TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS planned_days (day TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS away (person TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (person, day));
 CREATE TABLE IF NOT EXISTS ledger (
@@ -337,34 +342,22 @@ class ChoreEngine:
             return str(day.weekday()) in chore["weekdays"]
         return chore["due_date"] == day.isoformat()
 
-    def _possible_points(self, person: str, day: date) -> int:
-        """Points a kid could earn from assigned (non-pool) chores in the window up to `day`."""
-        start = (day - timedelta(days=BALANCE_WINDOW_DAYS - 1)).isoformat()
-        row = self.db.execute(
-            "SELECT COALESCE(SUM(c.amount), 0) AS pts FROM assignments a JOIN chores c ON c.id = a.chore_id"
-            " WHERE a.person = ? AND a.day BETWEEN ? AND ? AND c.assignment != 'pool'"
-            " AND c.pay_type = 'points'",
-            (person, start, day.isoformat()),
-        ).fetchone()
-        return row["pts"]
-
     def _pick_for_shared(self, chore: sqlite3.Row, day: date) -> str | None:
-        members = [m["person"] for m in self.db.execute(
-            "SELECT person FROM chore_members WHERE chore_id = ? ORDER BY person", (chore["id"],))]
-        candidates = [m for m in members if not self._is_away(m, day)]
-        if not candidates:
+        """Next kid in the rotation; a chore's first turn goes where it spreads the load."""
+        members = self._members(chore)
+        present = [m for m in members if not self._is_away(m, day)]
+        if not present:
             return None
-        yesterday = self.db.execute(
-            "SELECT person FROM assignments WHERE chore_id = ? AND day = ?",
-            (chore["id"], (day - timedelta(days=1)).isoformat()),
-        ).fetchone()
-        had_it = yesterday["person"] if yesterday else None
-        rng = random.Random(f"{day.isoformat()}:{chore['id']}")
-        tiebreak = {m: rng.random() for m in candidates}
-        return min(
-            candidates,
-            key=lambda m: (self._possible_points(m, day), m == had_it, tiebreak[m]),
-        )
+        row = self.db.execute("SELECT last FROM rotation WHERE chore_id = ?", (chore["id"],)).fetchone()
+        if row and row["last"] in members:
+            i = members.index(row["last"])
+            order = members[i + 1:] + members[: i + 1]
+            return next(m for m in order if m in present)
+        load = {m: self.db.execute(
+            "SELECT COUNT(*) FROM assignments a JOIN chores c ON c.id = a.chore_id"
+            " WHERE a.day = ? AND a.person = ? AND c.assignment = 'shared'",
+            (day.isoformat(), m)).fetchone()[0] for m in present}
+        return min(present, key=lambda m: load[m])  # ties: household order
 
     def _plan_chore(self, chore: sqlite3.Row, day: date) -> None:
         if not self._due(chore, day):
@@ -391,6 +384,11 @@ class ChoreEngine:
             person = self._pick_for_shared(chore, day)
             if person is None:
                 return
+            self.db.execute(
+                "INSERT INTO rotation (chore_id, last) VALUES (?, ?)"
+                " ON CONFLICT (chore_id) DO UPDATE SET last = excluded.last",
+                (chore["id"], person),
+            )
         else:
             return
         self.db.execute(
@@ -404,7 +402,7 @@ class ChoreEngine:
             return
         self.db.execute("BEGIN IMMEDIATE")
         try:
-            # Fixed chores first so shared balancing sees them; then shared in id order.
+            # Fixed chores first, then shared in id order (first turns spread across kids).
             order = {"fixed": 0, "shared": 1}
             chores = sorted(
                 self.db.execute(
