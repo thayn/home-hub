@@ -30,4 +30,8 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
    - [x] Recipes: cards from recipe pages (page data, Claude for prose posts),
          saved-recipe search, "find a recipe" web search with 3–5 cards,
          one-time WordPress blog import
+   - [x] Dinner plan: a recipe or a note per day, week page, "Tonight" card on
+         Home (the plan, or an idea of the day from our recipes)
+   - [ ] Next: the week's ingredients → Grocery (with Confirm); assistant can
+         plan dinners ("tacos on Tuesday")
 9. [ ] Voice: Whisper benchmark on the mini PC, then mic in the UI

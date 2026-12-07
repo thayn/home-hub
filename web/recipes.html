@@ -68,6 +68,10 @@
   .actions .primary { background: #18212B; color: #fff; }
   .actions .danger { border-color: #B91C1C; color: #B91C1C; }
   .actions .danger.armed { background: #B91C1C; color: #fff; }
+  .plandays { display: flex; flex-wrap: wrap; gap: 10px; }
+  .plandays button { min-height: 60px; padding: 0 22px; border-radius: 30px; border: 2px solid #E5E7EB;
+                     background: #fff; font: inherit; font-size: 21px; font-weight: 700; color: #18212B; }
+  .plandays button .was { display: block; font-size: 15px; font-weight: 500; color: #6B7280; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -113,9 +117,14 @@
       <h4>Steps</h4>
       <ol class="steps" id="r-steps"></ol>
       <div class="notes" id="r-notes" hidden></div>
+      <div id="r-days" hidden>
+        <h4>Plan it for dinner on…</h4>
+        <div class="plandays" id="r-daylist"></div>
+      </div>
       <div class="actions">
         <button type="button" id="r-close">Close</button>
         <button type="button" class="danger" id="r-remove" hidden>Remove</button>
+        <button type="button" id="r-plan" hidden>Plan dinner</button>
         <button type="button" class="primary" id="r-save" hidden>Save</button>
       </div>
     </div>
@@ -242,6 +251,8 @@
     notes.hidden = !r.notes; notes.textContent = r.notes || '';
     const rm = document.getElementById('r-remove');
     rm.hidden = !saved; rm.classList.remove('armed'); rm.textContent = 'Remove';
+    document.getElementById('r-plan').hidden = !saved;
+    document.getElementById('r-days').hidden = true;
     const sv = document.getElementById('r-save');
     sv.hidden = !preview || preview.saved;
     document.getElementById('sheet').hidden = false;
@@ -267,7 +278,31 @@
     if (r.ok) { toast('Removed'); close(); loadMine(); }
   });
 
+  // Plan this recipe for one of the next 7 dinners.
+  document.getElementById('r-plan').addEventListener('click', async () => {
+    const wrap = document.getElementById('r-days');
+    const r = await api('/api/meals?days=7');
+    if (!r.ok) return;
+    const list = document.getElementById('r-daylist'); list.replaceChildren();
+    for (const d of r.data.days) {
+      const b = el('button'); b.type = 'button';
+      const day = new Date(d.date + 'T12:00:00Z');
+      b.append(d.date === r.data.today ? 'Tonight'
+        : day.toLocaleDateString([], { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }));
+      if (d.title) b.append(el('span', 'was', `now: ${d.title}`));
+      b.addEventListener('click', async () => {
+        const res = await api(`/api/meals/${d.date}`, { method: 'PUT', body: { recipe_id: open.r.id } });
+        if (res.ok) { toast(`Planned for ${b.firstChild.textContent}`); close(); }
+      });
+      list.append(b);
+    }
+    wrap.hidden = false;
+    wrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+
   loadMine();
+  const want = Number(new URLSearchParams(location.search).get('open'));
+  if (want) showSaved(want);
 </script>
 </body>
 </html>
