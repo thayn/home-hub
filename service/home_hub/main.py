@@ -26,6 +26,7 @@ from .meals import MealPlan
 from .meals_api import router as meals_router
 from .recipes import Fetcher, RecipeFinder, RecipeStore
 from .recipes_api import router as recipes_router
+from .voice_api import router as voice_router
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 
@@ -45,7 +46,8 @@ async def lifespan(app: FastAPI):
     conn = chores.connect(s.db_file)
     app.state.chores = chores.ChoreEngine(conn, roster, now=now_in(s.tz))
     app.state.lock = ParentLock(conn, roster.parents)
-    image_dir = Path("data" if s.db_file == ":memory:" else Path(s.db_file).parent) / "recipes"
+    app.state.data_dir = Path("data" if s.db_file == ":memory:" else Path(s.db_file).parent)
+    image_dir = app.state.data_dir / "recipes"
     app.state.recipes = RecipeStore(conn, image_dir, now=now_in(s.tz))
     app.state.meals = MealPlan(conn, app.state.recipes)
     claude = None
@@ -68,6 +70,7 @@ app.include_router(auth_router)
 app.include_router(agent_router)
 app.include_router(recipes_router)
 app.include_router(meals_router)
+app.include_router(voice_router)
 
 
 def _make_agent(s, conn, claude) -> Agent:

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080, user-scalable=no">
+<title>Microphone test</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  main { gap: 24px; }
+  header { display: flex; align-items: center; gap: 20px; }
+  header h1 { margin: 0; font-size: 44px; font-weight: 800; }
+  .check { display: flex; gap: 16px; align-items: baseline; font-size: 26px; padding: 10px 0;
+           border-top: 1px solid #E5E7EB; }
+  .check:first-of-type { border-top: 0; }
+  .check b { width: 44px; flex: none; text-align: center; }
+  .check.ok b { color: #0F766E; }
+  .check.bad b { color: #B91C1C; }
+  .check small { display: block; font-size: 20px; color: #4B5563; margin-top: 4px; }
+  .big { min-height: 88px; padding: 0 44px; border-radius: 44px; border: 0; background: #18212B; color: #fff;
+         font: inherit; font-size: 30px; font-weight: 800; }
+  .big:disabled { opacity: .4; }
+  .row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .meter { height: 36px; border-radius: 18px; background: #E5E7EB; overflow: hidden; margin-top: 18px; }
+  .meter div { height: 100%; width: 0; background: #0F766E; transition: width .05s linear; }
+  .status { font-size: 24px; color: #374151; margin-top: 14px; }
+  audio { width: 100%; margin-top: 16px; }
+  .sec { font-size: 22px; color: #4B5563; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="back" href="/" aria-label="Back to home">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <h1>Microphone test</h1>
+  </header>
+
+  <section class="card">
+    <div id="checks"></div>
+  </section>
+
+  <section class="card">
+    <p class="sec">Stand where you'd normally talk to the screen and say a normal sentence,
+      like “add milk to Costco and what's for dinner tomorrow?”.</p>
+    <div class="row">
+      <button class="big" type="button" id="rec">Record 5 seconds</button>
+      <button class="big" type="button" id="keep" hidden>Save clip on the hub</button>
+    </div>
+    <div class="meter" aria-hidden="true"><div id="level"></div></div>
+    <p class="status" id="status" role="status"></p>
+    <audio id="play" controls hidden></audio>
+  </section>
+</main>
+
+<script src="common.js"></script>
+<script>
+  const { el, toast } = Hub;
+  const SECONDS = 5;
+  let clip = null, peak = 0;
+
+  function check(ok, title, detail) {
+    const row = el('div', 'check ' + (ok ? 'ok' : 'bad'));
+    const t = el('div', '', title);
+    if (detail) t.append(el('small', '', detail));
+    row.append(el('b', '', ok ? '✓' : '✗'), t);
+    document.getElementById('checks').append(row);
+  }
+
+  const secure = window.isSecureContext;
+  const hasMedia = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  const hasRecorder = typeof MediaRecorder !== 'undefined';
+  check(secure, 'Secure page (https)', secure ? '' :
+    'This page is http. Android’s browser usually only allows the mic on https pages.');
+  check(hasMedia, 'Browser offers the microphone', hasMedia ? '' :
+    'Not available here — almost always because the page isn’t https.');
+  check(hasRecorder, 'Browser can record audio');
+  if (!hasMedia) document.getElementById('rec').disabled = true;
+
+  function say(t) { document.getElementById('status').textContent = t; }
+
+  document.getElementById('rec').addEventListener('click', async () => {
+    const btn = document.getElementById('rec');
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      say(e.name === 'NotAllowedError'
+        ? 'Microphone permission was refused. In Fully Kiosk: Settings → Web Content Settings → '
+          + 'turn on microphone access, and allow the Microphone permission for Fully in Android settings.'
+        : e.name === 'NotFoundError' ? 'No microphone found on this device.' : `Couldn’t open the mic: ${e.name}`);
+      return;
+    }
+    btn.disabled = true; peak = 0;
+    document.getElementById('keep').hidden = true;
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const an = ctx.createAnalyser(); an.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Float32Array(an.fftSize);
+    let live = true;
+    (function meter() {
+      if (!live) return;
+      an.getFloatTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += v * v;
+      const rms = Math.sqrt(sum / buf.length);
+      peak = Math.max(peak, rms);
+      document.getElementById('level').style.width = Math.min(100, rms * 400) + '%';
+      requestAnimationFrame(meter);
+    })();
+
+    const chunks = [];
+    const rec = new MediaRecorder(stream);
+    rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+    rec.onstop = () => {
+      live = false; stream.getTracks().forEach((t) => t.stop()); ctx.close();
+      document.getElementById('level').style.width = '0';
+      clip = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+      const a = document.getElementById('play');
+      a.src = URL.createObjectURL(clip); a.hidden = false;
+      const loud = peak > 0.05 ? 'good and loud' : peak > 0.015 ? 'a bit quiet but usable' : 'very quiet';
+      say(`Recorded ${(clip.size / 1024).toFixed(0)} KB. Your voice level was ${loud}. Play it back to judge clarity.`);
+      document.getElementById('keep').hidden = false;
+      btn.disabled = false;
+    };
+    rec.start();
+    for (let s = SECONDS; s > 0; s--) { say(`Recording… ${s}`); await new Promise((r) => setTimeout(r, 1000)); }
+    rec.stop();
+  });
+
+  // The saved clip is for the Whisper speed test on the mini PC (data/voice-samples/).
+  document.getElementById('keep').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;   // currentTarget is gone after the await
+    if (!clip) return;
+    btn.disabled = true;
+    const r = await fetch('/api/voice/sample', { method: 'POST', headers: { 'Content-Type': clip.type }, body: clip });
+    toast(r.ok ? 'Saved on the hub' : 'Couldn’t save the clip');
+    btn.disabled = false;
+  });
+</script>
+</body>
+</html>
