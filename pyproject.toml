@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "respx>=0.21", "ruff>=0.5"]
+voice = ["faster-whisper>=1.0"]  # local speech-to-text; see home_hub.voice_bench
 
 [tool.setuptools.packages.find]
 where = ["service"]
