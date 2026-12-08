@@ -31,6 +31,8 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from .shopping import shopping_name
+
 MAX_PAGE_BYTES = 3_000_000
 MAX_IMAGE_BYTES = 8_000_000
 IMAGE_MAX_PX = 1000  # longest side of a stored image
@@ -378,6 +380,7 @@ class RecipeStore:
         if full:
             d.update(source_url=r["source_url"], servings=r["servings"], notes=r["notes"],
                      ingredients=json.loads(r["ingredients"]), steps=json.loads(r["steps"]),
+                     shop=[shopping_name(i) for i in json.loads(r["ingredients"])],
                      origin=r["origin"], added_at=r["added_at"])
         return d
 
@@ -458,7 +461,8 @@ SEARCH_SYSTEM = (
 def preview(recipe: Recipe, pid: str, saved: bool) -> dict:
     d = asdict(recipe)
     d.pop("extras")
-    d.update(id=pid, saved=saved, image=recipe.image_url)
+    d.update(id=pid, saved=saved, image=recipe.image_url,
+             shop=[shopping_name(i) for i in recipe.ingredients])
     return d
 
 

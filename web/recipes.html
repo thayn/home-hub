@@ -256,11 +256,12 @@
     const hint = document.getElementById('r-inghint');
     hint.hidden = !grocery;
     if (grocery) hint.textContent = `Tap an ingredient to add it to ${grocery.name}.`;
-    for (const s of r.ingredients) {
-      const li = el('li', isSub(s) ? 'sub' : grocery ? 'tap' : '', s);
-      if (grocery && !isSub(s)) li.addEventListener('click', () => addIngredient(s, li));
+    r.ingredients.forEach((s, i) => {
+      const buy = r.shop ? r.shop[i] : s;          // "2 carrots, diced" → "Carrots"
+      const li = el('li', isSub(s) ? 'sub' : grocery && buy ? 'tap' : '', s);
+      if (grocery && buy && !isSub(s)) li.addEventListener('click', () => addIngredient(buy, li));
       ing.append(li);
-    }
+    });
     const st = document.getElementById('r-steps'); st.replaceChildren();
     for (const s of r.steps) st.append(el('li', isSub(s) ? 'sub' : '', s));
     const notes = document.getElementById('r-notes');
@@ -303,7 +304,7 @@
     if (li.classList.contains('added')) { toast(`Already on ${grocery.name}`); return; }
     li.classList.add('added');
     const r = await api(`/api/lists/${encodeURIComponent(grocery.id)}/items`, { method: 'POST', body: { name: text } });
-    if (r.ok) toast(`Added to ${grocery.name}`);
+    if (r.ok) toast(`Added ${text} to ${grocery.name}`);
     else { li.classList.remove('added'); toast(`Couldn’t add to ${grocery.name}`); }
   }
 
