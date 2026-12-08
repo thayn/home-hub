@@ -337,3 +337,11 @@ def test_api_lists_and_reports_find_off(monkeypatch, tmp_path):
         assert c.post("/api/recipes/find", json={"query": "cookies"}).status_code == 503
         assert c.get("/api/recipes/images/..%2F..%2Fhub.sqlite").status_code == 404
         assert c.get("/api/recipes/99").status_code == 404
+
+
+def test_cards_carry_shopping_names(store):
+    _row_factory(store)
+    r = run(store.save(recipe("Pie", ["Filling:", "2 carrots, diced", "1 lb – Ground lamb"],
+                              "https://a.test/pie"), "blog", FakeFetcher()))
+    assert r["shop"] == [None, "Carrots", "Ground lamb"]
+    assert len(r["shop"]) == len(r["ingredients"])
