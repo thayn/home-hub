@@ -115,3 +115,42 @@ def test_delete_item(monkeypatch):
         assert c.delete("/api/lists/christmas-gifts/items/abc").status_code == 404  # allowlist
     assert len(rm.calls) == 1
     assert json.loads(rm.calls[0].request.content) == {"entity_id": "todo.grocery", "item": "abc"}
+
+
+RM = f"{HA}/api/services/todo/remove_item"
+
+
+def _items_for(request):
+    body = json.loads(request.content)
+    if body["entity_id"] == "todo.grocery":
+        return items_response("todo.grocery", [{"uid": "u1", "summary": "Paper towels", "status": "needs_action"}])
+    return items_response(body["entity_id"], [])
+
+
+@respx.mock
+def test_move_item_adds_then_removes(monkeypatch):
+    respx.post(GET).mock(side_effect=_items_for)
+    calls = []
+    add = respx.post(ADD).mock(side_effect=lambda r: calls.append(("add", json.loads(r.content)))
+                               or httpx.Response(200, json=[]))
+    rm = respx.post(RM).mock(side_effect=lambda r: calls.append(("rm", json.loads(r.content)))
+                             or httpx.Response(200, json=[]))
+    with make_client(monkeypatch) as c:
+        r = c.post("/api/lists/grocery/items/u1/move", json={"to": "costco"})
+        assert r.status_code == 200 and r.json()["name"] == "Paper towels"
+    assert calls == [("add", {"entity_id": "todo.costco", "item": "Paper towels"}),
+                     ("rm", {"entity_id": "todo.grocery", "item": "u1"})]
+    assert add.called and rm.called
+
+
+@respx.mock
+def test_move_failure_never_loses_the_item(monkeypatch):
+    respx.post(GET).mock(side_effect=_items_for)
+    respx.post(ADD).mock(return_value=httpx.Response(500))
+    rm = respx.post(RM)
+    with make_client(monkeypatch) as c:
+        assert c.post("/api/lists/grocery/items/u1/move", json={"to": "costco"}).status_code == 502
+        assert c.post("/api/lists/grocery/items/gone/move", json={"to": "costco"}).status_code == 404
+        assert c.post("/api/lists/grocery/items/u1/move", json={"to": "grocery"}).status_code == 422
+        assert c.post("/api/lists/grocery/items/u1/move", json={"to": "gifts"}).status_code == 404
+    assert not rm.called

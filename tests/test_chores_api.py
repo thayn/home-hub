@@ -47,17 +47,19 @@ def test_full_loop_over_http(monkeypatch):
         assert r.status_code == 409 and "1 to go" in r.json()["detail"]
 
         assert c.post(f"/api/chores/assignments/{dishes}/done", json={"person": "alex"}).status_code == 200
-        assert c.post(f"/api/chores/assignments/{car}/claim", json={"person": "alex"}).status_code == 200
-        assert c.post(f"/api/chores/assignments/{car}/done", json={"person": "alex"}).status_code == 200
-
-        q = c.get("/api/chores/approvals").json()
-        assert {x["name"] for x in q["chores"]} == {"Dishes", "Wash car"}
+        r = c.post(f"/api/chores/assignments/{car}/claim", json={"person": "alex"})
+        assert r.status_code == 409 and "approves" in r.json()["detail"]  # waiting for a parent
 
         assert c.post(f"/api/chores/assignments/{dishes}/approve").status_code == 401
         bogus = {"X-Hub-Session": "made-up"}
         assert c.post(f"/api/chores/assignments/{dishes}/approve", headers=bogus).status_code == 401
-        for a in (dishes, car):
-            assert c.post(f"/api/chores/assignments/{a}/approve", headers=dad).status_code == 200
+        assert c.post(f"/api/chores/assignments/{dishes}/approve", headers=dad).status_code == 200
+
+        assert c.post(f"/api/chores/assignments/{car}/claim", json={"person": "alex"}).status_code == 200
+        assert c.post(f"/api/chores/assignments/{car}/done", json={"person": "alex"}).status_code == 200
+        q = c.get("/api/chores/approvals").json()
+        assert {x["name"] for x in q["chores"]} == {"Wash car"}
+        assert c.post(f"/api/chores/assignments/{car}/approve", headers=dad).status_code == 200
         bal = c.get("/api/chores/balances").json()["alex"]  # viewing needs no pattern
         assert bal["points"] == 3 and bal["money_cents"] == 500
         assert c.get("/api/chores/pool").json()["pool"][0]["state"] == "library"

@@ -40,6 +40,7 @@ from datetime import date, datetime, timedelta
 MAX_OPEN_POOL_CLAIMS = 1  # a kid finishes a claimed extra before claiming another
 POST_POOL_ON_CREATE = True  # a newly added pool chore is posted (claimable) straight away
 REJECT_REOPENS = True  # a rejected chore goes back to open for a redo
+EXTRAS_NEED_APPROVAL = True  # extras unlock once today's chores are approved, not just checked off
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chores (
@@ -466,14 +467,20 @@ class ChoreEngine:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def pool_locked(self, person: str, day: date) -> int:
-        """How many of the kid's assigned (non-pool) chores are still unchecked today."""
-        return self.db.execute(
-            "SELECT COUNT(*) AS n FROM assignments a JOIN chores c ON c.id = a.chore_id"
-            " WHERE a.person = ? AND a.day = ? AND c.assignment != 'pool'"
-            " AND a.status IN ('open', 'rejected')",
+    def _unfinished(self, person: str, day: date) -> tuple[int, int]:
+        """(still to do, done but waiting for a parent) among today's assigned chores."""
+        r = self.db.execute(
+            "SELECT SUM(a.status IN ('open', 'rejected')) AS todo, SUM(a.status = 'done') AS waiting"
+            " FROM assignments a JOIN chores c ON c.id = a.chore_id"
+            " WHERE a.person = ? AND a.day = ? AND c.assignment != 'pool'",
             (person, day.isoformat()),
-        ).fetchone()["n"]
+        ).fetchone()
+        return r["todo"] or 0, r["waiting"] or 0
+
+    def pool_locked(self, person: str, day: date) -> int:
+        """How many of the kid's assigned chores still stand between them and the extras."""
+        todo, waiting = self._unfinished(person, day)
+        return todo + (waiting if EXTRAS_NEED_APPROVAL else 0)
 
     def kid_day(self, person: str, day: date) -> dict:
         mine = self._rows(
@@ -485,6 +492,7 @@ class ChoreEngine:
         )
         pool = self._rows("c.assignment = 'pool' AND a.person IS NULL AND a.status = 'open'", ())
         left = self.pool_locked(person, day)
+        todo, waiting = self._unfinished(person, day)
         return {
             "person": person,
             "day": day.isoformat(),
@@ -492,6 +500,8 @@ class ChoreEngine:
             "pool": pool,
             "pool_locked": left > 0,
             "chores_left": left,
+            "chores_todo": todo,
+            "chores_waiting": waiting if EXTRAS_NEED_APPROVAL else 0,
             "balances": self.balances(person),
             "goal": self.goal(person),
         }
@@ -551,9 +561,11 @@ class ChoreEngine:
         a = self._assignment(assignment_id)
         if a["mode"] != "pool":
             raise ChoreError("Only extra chores can be claimed.")
-        left = self.pool_locked(person, today)
-        if left:
-            raise ChoreError(f"Finish your chores first — {left} to go.")
+        todo, waiting = self._unfinished(person, today)
+        if todo:
+            raise ChoreError(f"Finish your chores first — {todo} to go.")
+        if EXTRAS_NEED_APPROVAL and waiting:
+            raise ChoreError("Extras open once a parent approves today's chores.")
         open_claims = self.db.execute(
             "SELECT COUNT(*) AS n FROM assignments a JOIN chores c ON c.id = a.chore_id"
             " WHERE a.person = ? AND c.assignment = 'pool' AND a.status IN ('open', 'rejected')",

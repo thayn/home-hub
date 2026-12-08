@@ -55,6 +55,12 @@
   .irow .item { border-top: 0; flex: 1; min-width: 0; }
   .del { width: 52px; height: 52px; flex: none; border-radius: 26px; border: 2px solid transparent;
          background: none; color: #4B5563; font-size: 32px; font-weight: 700; line-height: 1; }
+  .mv { width: 52px; height: 52px; flex: none; border-radius: 26px; border: 0; background: none;
+        color: #6B7280; display: flex; align-items: center; justify-content: center; }
+  .mvto { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 4px 0 14px 56px; }
+  .mvto span { font-size: 20px; color: #4B5563; }
+  .mvto button { min-height: 52px; padding: 0 20px; border-radius: 26px; border: 2px solid #E5E7EB;
+                 background: #fff; font: inherit; font-size: 20px; font-weight: 700; color: #18212B; }
   .del.armed { width: auto; padding: 0 18px; border-color: #B91C1C; color: #B91C1C; font-size: 20px; }
   .chips { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
   .chip { min-height: 52px; padding: 0 22px; border-radius: 26px; border: 2px solid #E5E7EB;
@@ -424,10 +430,14 @@
       b.type = 'button';
       b.append(el('span', 'box', it.done ? '✓' : ''), el('span', 'iname', it.name));
       b.addEventListener('click', () => toggle(it));
+      const mv = el('button', 'mv'); mv.type = 'button';
+      mv.setAttribute('aria-label', `Move ${it.name} to another list`);
+      mv.append(moveIcon());
+      mv.addEventListener('click', () => toggleMove(it, row));
       const del = el('button', 'del', '×'); del.type = 'button';
       del.setAttribute('aria-label', `Delete ${it.name}`);
       del.addEventListener('click', () => removeItem(it, del));
-      row.append(b, del);
+      row.append(b, mv, del);
       box.append(row);
     }
   }
@@ -439,6 +449,43 @@
     try { localStorage.setItem('hub.showChecked', showChecked ? '1' : '0'); } catch (e) { /* ignore */ }
     renderItems();
   });
+
+  // Move an item to another list (e.g. Fred Meyer → Costco): tap ⇄, then the list.
+  function moveIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '28'); svg.setAttribute('height', '28'); svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M7 7h13l-4-4M17 17H4l4 4');
+    svg.append(path);
+    return svg;
+  }
+
+  function toggleMove(it, row) {
+    const open = row.nextElementSibling && row.nextElementSibling.classList.contains('mvto');
+    document.querySelectorAll('#items .mvto').forEach((n) => n.remove());
+    if (open || !it.uid) return;
+    const box = el('div', 'mvto');
+    box.append(el('span', '', 'Move to'));
+    for (const l of lists.filter((x) => x.id !== currentList)) {
+      const b = el('button', '', l.name); b.type = 'button';
+      b.addEventListener('click', () => moveItem(it, l));
+      box.append(b);
+    }
+    row.after(box);
+  }
+
+  async function moveItem(it, to) {
+    items = items.filter((x) => x !== it);       // optimistic
+    renderItems();
+    const r = await Hub.api(`/api/lists/${encodeURIComponent(currentList)}/items/${encodeURIComponent(it.uid)}/move`,
+      { method: 'POST', body: { to: to.id } });
+    Hub.toast(r.ok ? `Moved ${it.name} to ${to.name}` : (r.data && r.data.detail) || `Couldn’t move ${it.name}`);
+    await loadItems();
+    refreshCounts();
+  }
 
   // Two taps to delete: the first arms the button, the second removes from AnyList.
   async function removeItem(it, btn) {

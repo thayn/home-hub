@@ -51,6 +51,13 @@
                  text-transform: uppercase; color: #4B5563; }
   .ing { margin: 0; padding: 0; list-style: none; }
   .ing li { font-size: 27px; padding: 10px 0; border-top: 1px solid #E5E7EB; }
+  .ing li.tap { cursor: pointer; display: flex; justify-content: space-between; gap: 16px; }
+  .ing li.tap::after { content: '+'; flex: none; width: 40px; height: 40px; border-radius: 50%;
+                       border: 2px solid #D1D5DB; color: #4B5563; font-size: 26px; font-weight: 700;
+                       display: flex; align-items: center; justify-content: center; }
+  .ing li.added { color: #0F766E; }
+  .ing li.added::after { content: '✓'; border-color: #0F766E; background: #0F766E; color: #fff; }
+  .ing-hint { font-size: 20px; color: #6B7280; margin-top: -8px; }
   .ing li.sub { font-weight: 800; border-top: 0; padding-top: 18px; }
   .steps { margin: 0; padding: 0; list-style: none; counter-reset: s; }
   .steps li { position: relative; font-size: 27px; line-height: 1.45; padding: 12px 0 12px 64px;
@@ -113,6 +120,7 @@
       <h3 id="r-title"></h3>
       <div class="meta" id="r-meta"></div>
       <h4>Ingredients</h4>
+      <div class="ing-hint" id="r-inghint" hidden></div>
       <ul class="ing" id="r-ing"></ul>
       <h4>Steps</h4>
       <ol class="steps" id="r-steps"></ol>
@@ -186,6 +194,7 @@
   });
 
   async function showSaved(id) {
+    await groceryReady;
     const r = await api(`/api/recipes/${id}`);
     if (r.ok) show(r.data, { saved: true });
   }
@@ -244,7 +253,14 @@
     document.getElementById('r-title').textContent = r.title;
     document.getElementById('r-meta').textContent = metaOf(r);
     const ing = document.getElementById('r-ing'); ing.replaceChildren();
-    for (const s of r.ingredients) ing.append(el('li', isSub(s) ? 'sub' : '', s));
+    const hint = document.getElementById('r-inghint');
+    hint.hidden = !grocery;
+    if (grocery) hint.textContent = `Tap an ingredient to add it to ${grocery.name}.`;
+    for (const s of r.ingredients) {
+      const li = el('li', isSub(s) ? 'sub' : grocery ? 'tap' : '', s);
+      if (grocery && !isSub(s)) li.addEventListener('click', () => addIngredient(s, li));
+      ing.append(li);
+    }
     const st = document.getElementById('r-steps'); st.replaceChildren();
     for (const s of r.steps) st.append(el('li', isSub(s) ? 'sub' : '', s));
     const notes = document.getElementById('r-notes');
@@ -258,13 +274,13 @@
     document.getElementById('sheet').hidden = false;
     document.querySelector('.sheet-box').scrollTop = 0;
   }
-  function close() { document.getElementById('sheet').hidden = true; open = null; }
+  function closeSheet() { document.getElementById('sheet').hidden = true; open = null; }
 
-  document.getElementById('r-close').addEventListener('click', close);
-  document.getElementById('sheet').addEventListener('click', (ev) => { if (ev.target.id === 'sheet') close(); });
+  document.getElementById('r-close').addEventListener('click', closeSheet);
+  document.getElementById('sheet').addEventListener('click', (ev) => { if (ev.target.id === 'sheet') closeSheet(); });
   document.getElementById('r-save').addEventListener('click', async () => {
     const { preview, button } = open;
-    if (await save(preview, button)) close();
+    if (await save(preview, button)) closeSheet();
   });
   document.getElementById('r-remove').addEventListener('click', async (ev) => {
     const b = ev.currentTarget;
@@ -275,8 +291,21 @@
       return;
     }
     const r = await api(`/api/recipes/${open.r.id}`, { method: 'DELETE' });
-    if (r.ok) { toast('Removed'); close(); loadMine(); }
+    if (r.ok) { toast('Removed'); closeSheet(); loadMine(); }
   });
+
+  // Ingredients → the default AnyList list (Grocery). One tap adds; a second tap is a no-op.
+  let grocery = null;
+  const groceryReady = api('/api/lists').then((r) => {
+    if (r.ok) grocery = r.data.lists.find((l) => l.default) || null;
+  });
+  async function addIngredient(text, li) {
+    if (li.classList.contains('added')) { toast(`Already on ${grocery.name}`); return; }
+    li.classList.add('added');
+    const r = await api(`/api/lists/${encodeURIComponent(grocery.id)}/items`, { method: 'POST', body: { name: text } });
+    if (r.ok) toast(`Added to ${grocery.name}`);
+    else { li.classList.remove('added'); toast(`Couldn’t add to ${grocery.name}`); }
+  }
 
   // Plan this recipe for one of the next 7 dinners.
   document.getElementById('r-plan').addEventListener('click', async () => {
@@ -292,7 +321,7 @@
       if (d.title) b.append(el('span', 'was', `now: ${d.title}`));
       b.addEventListener('click', async () => {
         const res = await api(`/api/meals/${d.date}`, { method: 'PUT', body: { recipe_id: open.r.id } });
-        if (res.ok) { toast(`Planned for ${b.firstChild.textContent}`); close(); }
+        if (res.ok) { toast(`Planned for ${b.firstChild.textContent}`); closeSheet(); }
       });
       list.append(b);
     }
@@ -302,7 +331,7 @@
 
   loadMine();
   const want = Number(new URLSearchParams(location.search).get('open'));
-  if (want) showSaved(want);
+  if (want) groceryReady.then(() => showSaved(want));  // so ingredients are tappable
 </script>
 </body>
 </html>
