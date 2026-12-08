@@ -177,11 +177,11 @@ def search_resp(urls):
 
 
 def card_resp(is_recipe=True, title="Shepherd's Pie"):
-    return NS(content=[NS(type="tool_use", id="t1", name="recipe_card", input={
-        "is_recipe": is_recipe, "title": title, "servings": "6", "total_time": "",
-        "ingredients": ["1 lb ground lamb", "2 carrots"] if is_recipe else [],
-        "steps": ["Brown the lamb.", "Top with potatoes and bake."] if is_recipe else []})],
-        usage=NS(input_tokens=900, output_tokens=200))
+    card = {"is_recipe": is_recipe, "title": title, "servings": "6", "total_time": "", "notes": "",
+            "ingredients": ["1 lb ground lamb", "2 carrots"] if is_recipe else [],
+            "steps": ["Brown the lamb.", "Top with potatoes and bake."] if is_recipe else []}
+    return NS(content=[NS(type="text", text=json.dumps(card))],
+              usage=NS(input_tokens=900, output_tokens=200))
 
 
 class FakeClaude:
@@ -193,9 +193,10 @@ class FakeClaude:
 
     async def create(self, **kw):
         self.calls.append(kw)
-        if any(t.get("name") == "web_search" for t in kw["tools"]):
+        if any(t.get("name") == "web_search" for t in kw.get("tools", [])):
             return search_resp(self.search_urls)
-        assert kw["tool_choice"] == {"type": "tool", "name": "recipe_card"}
+        assert "tool_choice" not in kw and "tools" not in kw  # this model rejects forced tools
+        assert kw["output_config"]["format"]["type"] == "json_schema"
         assert "<page>" in kw["messages"][0]["content"]
         return card_resp(self.is_recipe)
 
@@ -240,6 +241,17 @@ def test_save_unknown_result_expires(store):
     f = RecipeFinder(FakeClaude([]), "m", FakeFetcher(), store)
     with pytest.raises(RecipeError):
         run(f.save("nope"))
+
+
+def test_garbled_reply_is_not_a_recipe():
+    class Cut:
+        def __init__(self):
+            self.messages = self
+
+        async def create(self, **kw):
+            return NS(content=[NS(type="text", text='{"is_recipe": true, "title": "Ha')], usage=None)
+
+    assert run(recipes.extract_with_claude(Cut(), "m", "text", "https://a.test")) is None
 
 
 def test_link_with_no_recipe(store):
