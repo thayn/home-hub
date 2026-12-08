@@ -136,6 +136,22 @@ su - hub -c 'cd home-hub && .venv/bin/python -m home_hub.import_recipes https://
 Recipe pictures are stored next to the database in `data/recipes/`, so the
 nightly container backup covers them too.
 
+## Voice: timing speech-to-text (optional)
+
+1. On the panel, open `/mictest.html`, record a few clips, and tap **Save clip on
+   the hub** for each. (The page needs https in Fully Kiosk; for this test, Chrome with
+   `chrome://flags` → *Insecure origins treated as secure* → `http://192.168.68.88:8000` works.)
+2. In the container:
+
+   ```bash
+   su - hub -c "cd home-hub && .venv/bin/pip install -q -e '.[voice]'"
+   su - hub -c 'cd home-hub && .venv/bin/python -m home_hub.voice_bench'
+   ```
+
+   The first run downloads the models (about 700 MB in total). If it prints
+   `Killed`, give the container more memory (Proxmox → 100 → Resources → Memory)
+   or try only the smaller models: `--models tiny.en base.en`.
+
 ## Updating
 
 ```bash
