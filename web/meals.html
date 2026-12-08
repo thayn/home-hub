@@ -18,6 +18,19 @@
   .x { position: absolute; top: 24px; right: 32px; width: 64px; height: 64px; border-radius: 50%;
        border: 2px solid #E5E7EB; background: #fff; font-size: 34px; line-height: 1; color: #18212B; }
   .findnew { font-size: 22px; font-weight: 700; color: #0F766E; text-decoration: none; padding: 8px 0; }
+  .rangerow { display: flex; justify-content: space-between; align-items: center; margin: 0 0 6px; }
+  .rangerow .range { margin: 0; }
+  .shopbtn { min-height: 56px; padding: 0 24px; border-radius: 28px; border: 0; background: #18212B;
+             color: #fff; font: inherit; font-size: 21px; font-weight: 700; }
+  .sl { display: flex; align-items: center; gap: 18px; padding: 12px 0; border-top: 1px solid #E5E7EB;
+        font-size: 26px; cursor: pointer; }
+  .sl input { width: 34px; height: 34px; flex: none; accent-color: #18212B; }
+  .sl .for { display: block; font-size: 18px; color: #6B7280; }
+  .sl.have { color: #9CA3AF; cursor: default; }
+  .slgroup { font-size: 20px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
+             color: #4B5563; margin-top: 14px; }
+  .actions .primary { background: #18212B; color: #fff; }
+  .actions .primary:disabled { opacity: .4; }
   .range { font-size: 24px; font-weight: 700; color: #4B5563; margin: 0 0 6px; }
 
   .day { display: flex; align-items: center; gap: 22px; width: 100%; padding: 16px 0; border: 0;
@@ -95,7 +108,10 @@
   </header>
 
   <section class="card">
-    <p class="range" id="range"></p>
+    <div class="rangerow">
+      <p class="range" id="range"></p>
+      <button class="shopbtn" type="button" id="shopweek">Shop for this week</button>
+    </div>
     <div id="days"></div>
   </section>
 </main>
@@ -120,6 +136,19 @@
       <button type="button" id="e-close">Close</button>
       <a id="e-open" href="#" hidden>Open recipe</a>
       <button type="button" class="danger" id="e-clear" hidden>Clear this day</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet" id="shopsheet" hidden>
+  <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="s-title">
+    <button class="x" type="button" id="s-x" aria-label="Close">×</button>
+    <h3 id="s-title">Shopping for these dinners</h3>
+    <div class="sub" id="s-sub"></div>
+    <div id="s-items"></div>
+    <div class="actions">
+      <button type="button" id="s-cancel">Cancel</button>
+      <button type="button" class="primary" id="s-add">Add</button>
     </div>
   </div>
 </div>
@@ -236,6 +265,66 @@
   }
   document.getElementById('sheet').addEventListener('click', (ev) => { if (ev.target.id === 'sheet') closeSheet(); });
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeSheet(); });
+
+  // ------------------------------------------------- shop for these dinners
+  // Ingredients of the planned recipes, as shopping names. Pantry staples start unticked;
+  // things already on the list are shown but can't be added twice. Nothing is added
+  // until "Add N to Grocery" is tapped.
+  let shopList = null;
+  async function openShop() {
+    const r = await api(`/api/meals/shopping?days=7${start ? '&start=' + start : ''}`);
+    if (!r.ok) { toast((r.data && r.data.detail) || 'Couldn’t gather ingredients.'); return; }
+    shopList = r.data.list;
+    const box = document.getElementById('s-items'); box.replaceChildren();
+    const items = r.data.items;
+    document.getElementById('s-sub').textContent = items.length
+      ? `Tick what to add to ${shopList.name}.`
+      : 'No recipes planned in these 7 days yet. Notes like “Pizza night” have no ingredients.';
+    const groups = [['To buy', (i) => !i.already && !i.staple],
+                    ['Usually in the pantry', (i) => !i.already && i.staple],
+                    [`Already on ${shopList.name}`, (i) => i.already]];
+    for (const [label, test] of groups) {
+      const these = items.filter(test);
+      if (!these.length) continue;
+      box.append(el('div', 'slgroup', label));
+      for (const it of these) {
+        const row = el('label', 'sl' + (it.already ? ' have' : ''));
+        const cb = el('input'); cb.type = 'checkbox';
+        cb.checked = !it.already && !it.staple; cb.disabled = it.already; cb.value = it.name;
+        cb.addEventListener('change', countShop);
+        const t = el('span', '', it.name);
+        t.append(el('span', 'for', 'for ' + it.recipes.join(', ')));
+        row.append(cb, t);
+        box.append(row);
+      }
+    }
+    countShop();
+    document.getElementById('shopsheet').hidden = false;
+  }
+  function picked() {
+    return [...document.querySelectorAll('#s-items input:checked:not(:disabled)')].map((c) => c.value);
+  }
+  function countShop() {
+    const n = picked().length, b = document.getElementById('s-add');
+    b.disabled = n === 0;
+    b.textContent = n ? `Add ${n} to ${shopList ? shopList.name : 'list'}` : 'Add';
+  }
+  function closeShop() {
+    if (document.activeElement) document.activeElement.blur();
+    document.getElementById('shopsheet').hidden = true;
+  }
+  document.getElementById('shopweek').addEventListener('click', openShop);
+  document.getElementById('s-x').addEventListener('click', closeShop);
+  document.getElementById('s-cancel').addEventListener('click', closeShop);
+  document.getElementById('shopsheet').addEventListener('click', (ev) => { if (ev.target.id === 'shopsheet') closeShop(); });
+  document.getElementById('s-add').addEventListener('click', async (ev) => {
+    const names = picked(), b = ev.currentTarget;
+    b.disabled = true; b.textContent = 'Adding…';
+    const r = await api(`/api/lists/${encodeURIComponent(shopList.id)}/items/bulk`,
+      { method: 'POST', body: { names } });
+    if (r.ok) { toast(`Added ${r.data.added} to ${r.data.list}`); closeShop(); }
+    else { toast((r.data && r.data.detail) || 'Couldn’t add them.'); countShop(); }
+  });
 
   document.getElementById('prev').addEventListener('click', () => { start = addDays(start, -7); load(); });
   document.getElementById('next').addEventListener('click', () => { start = addDays(start, 7); load(); });

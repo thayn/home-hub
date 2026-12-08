@@ -2,7 +2,7 @@
 
 import asyncio
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -67,9 +67,23 @@ class FakeHub:
             self.added.append((list_id, names))
             self.lists_data.setdefault(list_id, []).extend(names)
 
+        self.planned = {}
+        recipes = [{"id": 7, "title": "Mixed Paella", "total_time": "1 hr", "site": "x", "image": None}]
+
+        def meal_days(start, days):
+            return [{"date": (start + timedelta(i)).isoformat(),
+                     "title": self.planned.get(start + timedelta(i)), "recipe": None}
+                    for i in range(days)]
+
+        def plan_dinner(day, recipe_id, note):
+            self.planned[day] = "Mixed Paella" if recipe_id == 7 else note
+            return {}
+
         return Hub(household=h, agenda=agenda, lists=lists, list_items=list_items,
                    add_items=add_items, kid_day=lambda p: {"person": p, "chores": []},
-                   now=lambda: NOW)
+                   now=lambda: NOW, meal_days=meal_days,
+                   recipe_search=lambda q: [r for r in recipes if q.lower() in r["title"].lower()],
+                   plan_dinner=plan_dinner)
 
 
 def make(*responses, clock=None):
@@ -238,3 +252,44 @@ def test_api_off_without_key(monkeypatch):
         assert c.get("/api/agent/status").json() == {"enabled": False}
         r = c.post("/api/agent", json={"message": "hi"})
         assert r.status_code == 503
+
+
+def test_plan_dinner_proposes_then_plans():
+    agent, client, _, _ = make(
+        resp(use("r1", "find_saved_recipes", query="paella")),
+        resp(use("w1", "plan_dinner", date="2026-12-08", recipe_id=7)),
+        resp(text("Paella it is.")),
+    )
+    out = run(agent.ask("paella tomorrow", "mom"))
+    assert out["pending"]["summary"] == "Plan Mixed Paella for dinner Tue, Dec 8?"
+    assert client.calls[1]["messages"][-1]["content"][0]["content"].count("Mixed Paella") == 1
+    hub = agent.hub
+    assert hub.meal_days(date(2026, 12, 8), 1)[0]["title"] is None  # not yet
+    done = run(agent.confirm(out["conversation_id"], out["pending"]["id"], True))
+    assert done["reply"] == "Planned Mixed Paella for dinner on Tuesday."
+    assert hub.meal_days(date(2026, 12, 8), 1)[0]["title"] == "Mixed Paella"
+
+
+def test_plan_dinner_note_tonight_shows_what_it_replaces():
+    agent, _, _, _ = make(resp(use("w1", "plan_dinner", date="2026-12-05", note="Leftovers")))
+    agent.hub.plan_dinner(date(2026, 12, 5), None, "Tacos")
+    out = run(agent.ask("leftovers tonight instead", "dad"))
+    assert out["pending"]["summary"] == "Plan Leftovers for dinner tonight (instead of Tacos)?"
+
+
+@pytest.mark.parametrize("args", [{"date": "2026-12-01", "note": "x"}, {"date": "soon", "note": "x"},
+                                  {"date": "2026-12-09"}, {"date": "2026-12-09", "recipe_id": 99}])
+def test_plan_dinner_bad_requests_go_back_as_errors(args):
+    agent, client, _, _ = make(resp(use("w1", "plan_dinner", **args)), resp(text("Sorry.")))
+    out = run(agent.ask("plan something", "dad"))
+    assert out["pending"] is None
+    assert client.calls[1]["messages"][-1]["content"][0]["is_error"]
+
+
+def test_meal_tools_only_when_hub_has_them():
+    agent, client, _, _ = make(resp(text("Hi.")))
+    run(agent.ask("hi", "dad"))
+    names = [t["name"] for t in client.calls[0]["tools"]]
+    assert {"get_meal_plan", "find_saved_recipes", "plan_dinner"} <= set(names)
+    agent.hub.meal_days = None
+    assert "plan_dinner" not in [t["name"] for t in agent._tools()]
