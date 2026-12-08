@@ -183,16 +183,24 @@ def setup_day(eng):
     return car
 
 
-def test_pool_locked_until_assigned_chores_checked_off(eng):
+def test_pool_locked_until_assigned_chores_approved(eng):
     setup_day(eng)
     day = eng.kid_day("alex", MON)
     assert day["pool_locked"] and day["chores_left"] == 2
     car = next(p for p in day["pool"] if p["name"] == "Wash car")
     with pytest.raises(ChoreError, match="2 to go"):
         eng.claim(car["id"], "alex", MON)
-    for c in mine(eng, "alex").values():
+    chores = mine(eng, "alex")
+    for c in chores.values():
         eng.mark_done(c["id"], "alex", MON)
-    # Done (pending approval) is enough to unlock.
+    # Checked off but not approved: still locked, and the kid is told why.
+    day = eng.kid_day("alex", MON)
+    assert day["pool_locked"] and day["chores_todo"] == 0 and day["chores_waiting"] == 2
+    with pytest.raises(ChoreError, match="approves"):
+        eng.claim(car["id"], "alex", MON)
+    eng.approve(chores["Dishes"]["id"], "dad")
+    assert eng.kid_day("alex", MON)["chores_left"] == 1
+    eng.approve(chores["Room"]["id"], "mom")
     assert not eng.kid_day("alex", MON)["pool_locked"]
     eng.claim(car["id"], "alex", MON)
     assert "Wash car" in mine(eng, "alex")
@@ -229,9 +237,11 @@ def test_approve_pays_ledger_reject_reopens(eng):
     b = eng.balances("alex")
     assert b["points"] == 3 and b["pending_points"] == 0
     assert mine(eng, "alex")["Room"]["status"] == "open"
-    # Pool unlocks again only after the redo is checked off.
+    # Pool unlocks again only after the redo is checked off and approved.
     assert eng.kid_day("alex", MON)["pool_locked"]
     eng.mark_done(chores["Room"]["id"], "alex", MON)
+    assert eng.kid_day("alex", MON)["pool_locked"]
+    eng.approve(chores["Room"]["id"], "dad")
     pool_car = eng.db.execute("SELECT id FROM assignments WHERE chore_id = ?", (car,)).fetchone()[0]
     eng.claim(pool_car, "alex", MON)
     eng.mark_done(pool_car, "alex", MON)
@@ -312,6 +322,7 @@ def test_pay_out_money(eng):
     car = setup_day(eng)
     for c in mine(eng, "alex").values():
         eng.mark_done(c["id"], "alex", MON)
+        eng.approve(c["id"], "mom")
     aid = eng.db.execute("SELECT id FROM assignments WHERE chore_id = ?", (car,)).fetchone()[0]
     eng.claim(aid, "alex", MON)
     eng.mark_done(aid, "alex", MON)

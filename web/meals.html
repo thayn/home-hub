@@ -14,6 +14,10 @@
             display: flex; align-items: center; justify-content: center; color: #18212B; }
   .today-btn { min-height: 64px; padding: 0 26px; border-radius: 32px; border: 2px solid #E5E7EB;
                background: #fff; font-size: 22px; font-weight: 700; color: #18212B; }
+  .rec-btn { display: inline-flex; align-items: center; text-decoration: none; }
+  .x { position: absolute; top: 24px; right: 32px; width: 64px; height: 64px; border-radius: 50%;
+       border: 2px solid #E5E7EB; background: #fff; font-size: 34px; line-height: 1; color: #18212B; }
+  .findnew { font-size: 22px; font-weight: 700; color: #0F766E; text-decoration: none; padding: 8px 0; }
   .range { font-size: 24px; font-weight: 700; color: #4B5563; margin: 0 0 6px; }
 
   .day { display: flex; align-items: center; gap: 22px; width: 100%; padding: 16px 0; border: 0;
@@ -38,7 +42,7 @@
   /* editor */
   .sheet { position: fixed; inset: 0; background: rgba(24, 33, 43, .45); z-index: 35; display: flex;
            align-items: flex-end; justify-content: center; }
-  .sheet-box { width: 1080px; max-height: 88vh; overflow-y: auto; background: #fff;
+  .sheet-box { position: relative; width: 1080px; max-height: 88vh; overflow-y: auto; background: #fff;
                border-radius: 36px 36px 0 0; padding: 40px 56px 48px; display: flex;
                flex-direction: column; gap: 18px; }
   .sheet-box h3 { margin: 0; font-size: 38px; font-weight: 800; }
@@ -76,6 +80,7 @@
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
     </a>
     <h1>Dinner plan</h1>
+    <a class="today-btn rec-btn" href="recipes.html">Recipes</a>
     <div class="nav">
       <button class="navbtn" id="prev" type="button" aria-label="Previous week">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
@@ -97,12 +102,14 @@
 
 <div class="sheet" id="sheet" hidden>
   <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="e-title">
+    <button class="x" type="button" id="e-x" aria-label="Close">×</button>
     <h3 id="e-title"></h3>
     <div class="sub" id="e-sub"></div>
     <div class="lbl">From our recipes</div>
     <div class="row"><input id="e-q" type="search" placeholder="Search by name or ingredient"
                             aria-label="Search our recipes"></div>
     <div class="picks" id="e-picks"></div>
+    <a class="findnew" href="recipes.html">Find a new recipe online →</a>
     <div class="lbl">Or just write it down</div>
     <div class="chips" id="e-chips"></div>
     <form class="row" id="e-noteform" autocomplete="off">
@@ -188,7 +195,7 @@
     const box = document.getElementById('e-picks'); box.replaceChildren();
     if (!r.ok) return;
     if (!r.data.recipes.length) {
-      box.append(el('div', 'empty', q ? 'Nothing matches that.' : 'No saved recipes yet.'));
+      box.append(el('div', 'empty', q ? 'Nothing saved matches that.' : 'No saved recipes yet.'));
       return;
     }
     for (const x of r.data.recipes.slice(0, 40)) {
@@ -206,7 +213,7 @@
   async function set(body) {
     const r = await api(`/api/meals/${editing.date}`, { method: 'PUT', body });
     if (!r.ok) { toast((r.data && r.data.detail) || 'Couldn’t plan that.'); return; }
-    close(); load();
+    closeSheet(); load();
   }
   document.getElementById('e-noteform').addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -215,11 +222,20 @@
   });
   document.getElementById('e-clear').addEventListener('click', async () => {
     await api(`/api/meals/${editing.date}`, { method: 'DELETE' });
-    close(); load();
+    closeSheet(); load();
   });
-  function close() { document.getElementById('sheet').hidden = true; editing = null; }
-  document.getElementById('e-close').addEventListener('click', close);
-  document.getElementById('sheet').addEventListener('click', (ev) => { if (ev.target.id === 'sheet') close(); });
+  // Named closeSheet, not close: a global close() would shadow window.close.
+  // Blur first so an open on-screen keyboard can't swallow the tap.
+  function closeSheet() {
+    if (document.activeElement) document.activeElement.blur();
+    document.getElementById('sheet').hidden = true; editing = null;
+  }
+  for (const id of ['e-close', 'e-x']) {
+    const b = document.getElementById(id);
+    b.addEventListener('click', closeSheet);
+  }
+  document.getElementById('sheet').addEventListener('click', (ev) => { if (ev.target.id === 'sheet') closeSheet(); });
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeSheet(); });
 
   document.getElementById('prev').addEventListener('click', () => { start = addDays(start, -7); load(); });
   document.getElementById('next').addEventListener('click', () => { start = addDays(start, 7); load(); });

@@ -224,5 +224,36 @@ async def set_item(list_id: str, uid: str, body: ItemState) -> dict:
     return {"ok": True}
 
 
+class Move(BaseModel):
+    to: str = Field(min_length=1, max_length=80)
+
+
+@app.post("/api/lists/{list_id}/items/{uid}/move")
+async def move_item(list_id: str, uid: str, body: Move) -> dict:
+    """Move an item to another list: add it there first, then remove it here,
+    so a failure can at worst leave it on both lists, never on neither."""
+    src = _list_or_404(list_id)
+    dst = _list_or_404(body.to)
+    if dst.id == src.id:
+        raise HTTPException(422, "It's already on that list.")
+    try:
+        items = await app.state.ha.todo_items(src.entity_id)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Home Assistant error for {src.name}: {exc}") from exc
+    item = next((i for i in items if i.get("uid") == uid), None)
+    if item is None:
+        raise HTTPException(404, "That item isn't on the list anymore.")
+    name = item.get("summary", "")
+    try:
+        await app.state.ha.todo_add(dst.entity_id, name)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Couldn't add to {dst.name}: {exc}") from exc
+    try:
+        await app.state.ha.todo_remove(src.entity_id, uid)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Added to {dst.name}, but couldn't remove it from {src.name}.") from exc
+    return {"ok": True, "name": name, "to": dst.name}
+
+
 # UI last so /api routes win.
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

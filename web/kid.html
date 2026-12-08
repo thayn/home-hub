@@ -169,9 +169,9 @@
   function renderPool(day) {
     const lock = document.getElementById('lock');
     lock.className = 'lock ' + (day.pool_locked ? 'on' : 'off');
-    lock.textContent = day.pool_locked
-      ? `Finish your chores to unlock extras — ${day.chores_left} to go.`
-      : 'Unlocked — nice work on your chores!';
+    lock.textContent = !day.pool_locked ? 'Unlocked — nice work on your chores!'
+      : day.chores_todo ? `Finish your chores to unlock extras — ${day.chores_todo} to go.`
+      : `Almost! Extras open once a parent approves your chores (${day.chores_waiting} waiting).`;
     const box = document.getElementById('pool');
     box.replaceChildren();
     if (!day.pool.length) box.append(el('p', 'muted', 'No extras up for grabs right now.'));
