@@ -102,6 +102,28 @@
   .propose .yes { background: #18212B; color: #fff; }
   .propose .no { background: #fff; color: #18212B; }
   .ask .hint { color: #6B7280; font-size: 20px; margin: 6px 0 0; }
+  .reclink { display: flex; align-items: center; justify-content: space-between; text-decoration: none;
+             color: #18212B; font-size: 32px; font-weight: 800; }
+  .reclink small { font-size: 22px; font-weight: 500; color: #4B5563; margin-left: 12px; }
+  .reclink .go { font-size: 24px; font-weight: 700; color: #0F766E; }
+  /* Tonight's dinner */
+  .tonight { display: flex; gap: 28px; align-items: stretch; padding: 0; overflow: hidden; }
+  .tonight .pic { width: 360px; min-height: 250px; object-fit: cover; flex: none; display: block;
+                  background: #E5E7EB; }
+  .tonight .ph { width: 360px; min-height: 250px; flex: none; display: flex; align-items: center;
+                 justify-content: center; font-size: 96px; font-weight: 800; color: rgba(24, 33, 43, .3);
+                 background: linear-gradient(135deg, #FDE68A, #FCA5A5); }
+  .tonight .body { flex: 1; min-width: 0; padding: 28px 36px 28px 0; display: flex; flex-direction: column;
+                   gap: 8px; }
+  .tonight .lbl { font-size: 20px; font-weight: 800; letter-spacing: 1.5px; color: #0F766E; }
+  .tonight .lbl.idea { color: #92400E; }
+  .tonight .t { font-size: 38px; font-weight: 800; line-height: 1.15; }
+  .tonight .m { font-size: 21px; color: #4B5563; }
+  .tonight .btns { display: flex; flex-wrap: wrap; gap: 12px; margin-top: auto; padding-top: 10px; }
+  .tonight .btns a, .tonight .btns button { min-height: 56px; padding: 0 24px; border-radius: 28px;
+      font: inherit; font-size: 21px; font-weight: 700; display: inline-flex; align-items: center;
+      text-decoration: none; border: 2px solid #18212B; background: #fff; color: #18212B; }
+  .tonight .btns .primary { background: #18212B; color: #fff; }
   .offline { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
              background: #18212B; color: #fff; padding: 10px 20px; border-radius: 20px;
              font-size: 20px; display: none; }
@@ -142,6 +164,8 @@
     <div id="today"><p class="muted">Loading…</p></div>
   </section>
 
+  <section class="card tonight" id="tonight" hidden></section>
+
   <section class="card" id="approvals" hidden>
     <h2>Waiting for a parent <small id="ap-count"></small></h2>
     <div id="ap-list"></div>
@@ -162,6 +186,10 @@
     </form>
     <div id="items"></div>
   </section>
+
+  <a class="card reclink" id="reclink" href="recipes.html">
+    <span>Recipes<small id="reccount"></small></span><span class="go">Open →</span>
+  </a>
 </main>
 <script src="common.js"></script>
 <div class="offline" id="offline">Can’t reach the hub service — retrying</div>
@@ -212,7 +240,10 @@
   // Shopping is for grown-ups: hidden while a kid's avatar is selected.
   function showShop() {
     const p = byId(active);
-    document.getElementById('shop').hidden = lists.length === 0 || (p && p.role === 'child');
+    const kid = Boolean(p && p.role === 'child');
+    document.getElementById('shop').hidden = lists.length === 0 || kid;
+    document.getElementById('reclink').hidden = kid;
+    renderTonight();
   }
 
   async function renderKidGo() {
@@ -553,6 +584,56 @@
 
   Hub.api('/api/agent/status').then((r) => {
     document.getElementById('ask').hidden = !(r.ok && r.data.enabled);
+  });
+
+  // ---- Tonight's dinner: the plan, or an idea from our recipes when nothing is planned.
+  var tonightData = null;  // var: renderTonight can run before this line
+  async function loadTonight() {
+    const r = await Hub.api('/api/meals/tonight');
+    if (r.ok) { tonightData = r.data; renderTonight(); }
+  }
+  function renderTonight() {
+    const card = document.getElementById('tonight');
+    const t = tonightData;
+    if (!t) return;
+    const kid = Boolean(byId(active) && byId(active).role === 'child');
+    card.hidden = kid && !t.planned;   // kids see what's for dinner, not ideas
+    card.replaceChildren();
+    const rec = t.planned ? t.planned.recipe : t.idea;
+    const title = t.planned ? t.planned.title : t.idea ? t.idea.title : 'No dinner planned yet';
+    if (rec && rec.image) {
+      const img = el('img', 'pic'); img.alt = ''; img.src = rec.image; card.append(img);
+    } else {
+      card.append(el('div', 'ph', t.planned && !rec ? '🍽' : title.charAt(0).toUpperCase()));
+    }
+    const body = el('div', 'body');
+    body.append(el('div', 'lbl' + (t.planned ? '' : ' idea'),
+                   t.planned ? 'TONIGHT’S DINNER' : t.idea ? 'NOTHING PLANNED · HOW ABOUT' : 'TONIGHT’S DINNER'),
+                el('div', 't', title));
+    if (rec) body.append(el('div', 'm', [rec.site, rec.total_time].filter(Boolean).join(' · ')));
+    const btns = el('div', 'btns');
+    if (rec) {
+      const a = el('a', t.planned ? 'primary' : '', 'Recipe'); a.href = `recipes.html?open=${rec.id}`;
+      btns.append(a);
+    }
+    if (!t.planned && t.idea && !kid) {
+      const b = el('button', 'primary', 'Make it tonight'); b.type = 'button';
+      b.addEventListener('click', async () => {
+        const r = await Hub.api(`/api/meals/${t.date}`, { method: 'PUT', body: { recipe_id: t.idea.id } });
+        if (r.ok) loadTonight();
+      });
+      btns.prepend(b);
+    }
+    if (!kid) { const a = el('a', '', 'Dinner plan →'); a.href = 'meals.html'; btns.append(a); }
+    body.append(btns);
+    card.append(body);
+  }
+  loadTonight(); setInterval(loadTonight, 10 * 60 * 1000);
+
+  Hub.api('/api/recipes').then((r) => {
+    if (r.ok && r.data.recipes.length) {
+      document.getElementById('reccount').textContent = `${r.data.recipes.length} saved`;
+    }
   });
 
   loadLists(); setInterval(loadLists, 60 * 1000);

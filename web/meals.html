@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080, user-scalable=no">
+<title>Dinner plan</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  main { gap: 24px; }
+  header { display: flex; align-items: center; gap: 20px; }
+  header h1 { flex: 1; margin: 0; font-size: 44px; font-weight: 800; letter-spacing: -.5px; }
+  .nav { display: flex; align-items: center; gap: 12px; }
+  .navbtn { width: 64px; height: 64px; border-radius: 50%; border: 2px solid #E5E7EB; background: #fff;
+            display: flex; align-items: center; justify-content: center; color: #18212B; }
+  .today-btn { min-height: 64px; padding: 0 26px; border-radius: 32px; border: 2px solid #E5E7EB;
+               background: #fff; font-size: 22px; font-weight: 700; color: #18212B; }
+  .range { font-size: 24px; font-weight: 700; color: #4B5563; margin: 0 0 6px; }
+
+  .day { display: flex; align-items: center; gap: 22px; width: 100%; padding: 16px 0; border: 0;
+         border-top: 1px solid #E5E7EB; background: none; text-align: left; color: #18212B; font: inherit; }
+  .day:first-of-type { border-top: 0; }
+  .day .when { width: 110px; flex: none; }
+  .day .dow { font-size: 20px; font-weight: 800; letter-spacing: 1px; color: #4B5563; }
+  .day .num { font-size: 40px; font-weight: 800; line-height: 1; }
+  .day.today .dow { color: #0F766E; }
+  .day.today .num { color: #0F766E; }
+  .day .thumb { width: 150px; height: 112px; border-radius: 16px; object-fit: cover; flex: none;
+                background: #E5E7EB; }
+  .day .ph { width: 150px; height: 112px; border-radius: 16px; flex: none; display: flex;
+             align-items: center; justify-content: center; font-size: 44px; font-weight: 800; }
+  .day .ph.note { background: #FEF3C7; color: #92400E; }
+  .day .ph.empty { background: #F3F4F6; color: #9CA3AF; border: 2px dashed #D1D5DB; }
+  .day .what { flex: 1; min-width: 0; }
+  .day .title { font-size: 28px; font-weight: 700; }
+  .day .title.none { color: #9CA3AF; font-weight: 600; }
+  .day .meta { font-size: 20px; color: #4B5563; margin-top: 4px; }
+
+  /* editor */
+  .sheet { position: fixed; inset: 0; background: rgba(24, 33, 43, .45); z-index: 35; display: flex;
+           align-items: flex-end; justify-content: center; }
+  .sheet-box { width: 1080px; max-height: 88vh; overflow-y: auto; background: #fff;
+               border-radius: 36px 36px 0 0; padding: 40px 56px 48px; display: flex;
+               flex-direction: column; gap: 18px; }
+  .sheet-box h3 { margin: 0; font-size: 38px; font-weight: 800; }
+  .sheet-box .sub { font-size: 22px; color: #4B5563; margin-top: -8px; }
+  .row { display: flex; gap: 12px; }
+  .row input { flex: 1; min-width: 0; min-height: 64px; padding: 0 24px; border-radius: 32px;
+               border: 2px solid #E5E7EB; background: #F9FAFB; font: inherit; font-size: 24px; }
+  .row button, .chipbtn { min-height: 60px; padding: 0 28px; border-radius: 30px; border: 0;
+                          background: #18212B; color: #fff; font: inherit; font-size: 22px; font-weight: 700; }
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; }
+  .chipbtn { background: #FEF3C7; color: #92400E; }
+  .pick { display: flex; align-items: center; gap: 18px; width: 100%; padding: 10px 0; border: 0;
+          border-top: 1px solid #E5E7EB; background: none; text-align: left; font: inherit; color: #18212B; }
+  .pick img, .pick .ph { width: 96px; height: 72px; border-radius: 12px; object-fit: cover; flex: none;
+                         background: #E5E7EB; display: flex; align-items: center; justify-content: center;
+                         font-size: 30px; font-weight: 800; color: rgba(24, 33, 43, .35); }
+  .pick .t { font-size: 25px; font-weight: 700; }
+  .pick .m { font-size: 19px; color: #4B5563; }
+  .picks { max-height: 520px; overflow-y: auto; }
+  .lbl { font-size: 22px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: #4B5563;
+         margin-top: 6px; }
+  .actions { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; }
+  .actions button, .actions a { min-height: 60px; padding: 0 30px; border-radius: 30px; font: inherit;
+                                font-size: 22px; font-weight: 700; border: 2px solid #18212B; background: #fff;
+                                color: #18212B; display: inline-flex; align-items: center; text-decoration: none; }
+  .actions .danger { border-color: #B91C1C; color: #B91C1C; }
+  .empty { font-size: 22px; color: #6B7280; padding: 10px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="back" href="/" aria-label="Back to home">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <h1>Dinner plan</h1>
+    <div class="nav">
+      <button class="navbtn" id="prev" type="button" aria-label="Previous week">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <button class="today-btn" id="thisweek" type="button">Today</button>
+      <button class="navbtn" id="next" type="button" aria-label="Next week">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <section class="card">
+    <p class="range" id="range"></p>
+    <div id="days"></div>
+  </section>
+</main>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="e-title">
+    <h3 id="e-title"></h3>
+    <div class="sub" id="e-sub"></div>
+    <div class="lbl">From our recipes</div>
+    <div class="row"><input id="e-q" type="search" placeholder="Search by name or ingredient"
+                            aria-label="Search our recipes"></div>
+    <div class="picks" id="e-picks"></div>
+    <div class="lbl">Or just write it down</div>
+    <div class="chips" id="e-chips"></div>
+    <form class="row" id="e-noteform" autocomplete="off">
+      <input id="e-note" maxlength="80" placeholder="e.g. Grandma's for dinner" aria-label="Dinner note">
+      <button type="submit">Set</button>
+    </form>
+    <div class="actions">
+      <button type="button" id="e-close">Close</button>
+      <a id="e-open" href="#" hidden>Open recipe</a>
+      <button type="button" class="danger" id="e-clear" hidden>Clear this day</button>
+    </div>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script>
+  // Titles come from recipes and people: textContent only.
+  const { el, api, toast } = Hub;
+  const NOTES = ['Leftovers', 'Eat out', 'Pizza night', 'Fend for yourself'];
+  let start = null, today = null, editing = null, qTimer = null;
+
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const parse = (s) => new Date(s + 'T12:00:00Z');
+  const addDays = (s, n) => { const d = parse(s); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
+  const fmt = (s, o) => parse(s).toLocaleDateString([], { timeZone: 'UTC', ...o });
+
+  function thumb(e) {
+    if (e.recipe && e.recipe.image) {
+      const img = el('img', 'thumb'); img.alt = ''; img.src = e.recipe.image; return img;
+    }
+    if (e.recipe) return el('div', 'ph note', e.title.charAt(0).toUpperCase());
+    if (e.title) return el('div', 'ph note', '✎');
+    return el('div', 'ph empty', '+');
+  }
+
+  async function load() {
+    const r = await api(`/api/meals?days=7${start ? '&start=' + start : ''}`);
+    if (!r.ok) return;
+    today = r.data.today; start = start || today;
+    const days = r.data.days;
+    document.getElementById('range').textContent =
+      `${fmt(days[0].date, { month: 'short', day: 'numeric' })} – ${fmt(days[6].date, { month: 'short', day: 'numeric' })}`;
+    const box = document.getElementById('days'); box.replaceChildren();
+    for (const e of days) {
+      const b = el('button', 'day' + (e.date === today ? ' today' : '')); b.type = 'button';
+      const when = el('div', 'when');
+      when.append(el('div', 'dow', e.date === today ? 'TONIGHT' : fmt(e.date, { weekday: 'short' }).toUpperCase()),
+                  el('div', 'num', fmt(e.date, { day: 'numeric' })));
+      const what = el('div', 'what');
+      what.append(el('div', 'title' + (e.title ? '' : ' none'), e.title || 'Plan dinner'));
+      if (e.recipe) what.append(el('div', 'meta', [e.recipe.site, e.recipe.total_time].filter(Boolean).join(' · ')));
+      b.append(when, thumb(e), what);
+      b.addEventListener('click', () => edit(e));
+      box.append(b);
+    }
+  }
+
+  // ---------------------------------------------------------------- editor
+  function edit(e) {
+    editing = e;
+    document.getElementById('e-title').textContent = 'Dinner · ' +
+      fmt(e.date, { weekday: 'long', month: 'short', day: 'numeric' });
+    document.getElementById('e-sub').textContent = e.title ? `Now: ${e.title}` : 'Nothing planned yet';
+    document.getElementById('e-clear').hidden = !e.title;
+    const open = document.getElementById('e-open');
+    open.hidden = !e.recipe;
+    if (e.recipe) open.href = `recipes.html?open=${e.recipe.id}`;
+    document.getElementById('e-q').value = '';
+    document.getElementById('e-note').value = '';
+    const chips = document.getElementById('e-chips'); chips.replaceChildren();
+    for (const n of NOTES) {
+      const c = el('button', 'chipbtn', n); c.type = 'button';
+      c.addEventListener('click', () => set({ note: n }));
+      chips.append(c);
+    }
+    document.getElementById('sheet').hidden = false;
+    loadPicks();
+  }
+
+  async function loadPicks() {
+    const q = document.getElementById('e-q').value.trim();
+    const r = await api(`/api/recipes?q=${encodeURIComponent(q)}`);
+    const box = document.getElementById('e-picks'); box.replaceChildren();
+    if (!r.ok) return;
+    if (!r.data.recipes.length) {
+      box.append(el('div', 'empty', q ? 'Nothing matches that.' : 'No saved recipes yet.'));
+      return;
+    }
+    for (const x of r.data.recipes.slice(0, 40)) {
+      const b = el('button', 'pick'); b.type = 'button';
+      if (x.image) { const i = el('img'); i.alt = ''; i.loading = 'lazy'; i.src = x.image; b.append(i); }
+      else b.append(el('div', 'ph', x.title.charAt(0).toUpperCase()));
+      const t = el('div'); t.append(el('div', 't', x.title), el('div', 'm', [x.site, x.total_time].filter(Boolean).join(' · ')));
+      b.append(t);
+      b.addEventListener('click', () => set({ recipe_id: x.id }));
+      box.append(b);
+    }
+  }
+  document.getElementById('e-q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(loadPicks, 250); });
+
+  async function set(body) {
+    const r = await api(`/api/meals/${editing.date}`, { method: 'PUT', body });
+    if (!r.ok) { toast((r.data && r.data.detail) || 'Couldn’t plan that.'); return; }
+    close(); load();
+  }
+  document.getElementById('e-noteform').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const n = document.getElementById('e-note').value.trim();
+    if (n) set({ note: n });
+  });
+  document.getElementById('e-clear').addEventListener('click', async () => {
+    await api(`/api/meals/${editing.date}`, { method: 'DELETE' });
+    close(); load();
+  });
+  function close() { document.getElementById('sheet').hidden = true; editing = null; }
+  document.getElementById('e-close').addEventListener('click', close);
+  document.getElementById('sheet').addEventListener('click', (ev) => { if (ev.target.id === 'sheet') close(); });
+
+  document.getElementById('prev').addEventListener('click', () => { start = addDays(start, -7); load(); });
+  document.getElementById('next').addEventListener('click', () => { start = addDays(start, 7); load(); });
+  document.getElementById('thisweek').addEventListener('click', () => { start = today; load(); });
+
+  load();
+</script>
+</body>
+</html>
