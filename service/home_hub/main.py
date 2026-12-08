@@ -22,6 +22,8 @@ from .chores_api import router as chores_router
 from .config import get_settings
 from .ha import HomeAssistant
 from .household import ShoppingList, load_household
+from .meals import MealPlan
+from .meals_api import router as meals_router
 from .recipes import Fetcher, RecipeFinder, RecipeStore
 from .recipes_api import router as recipes_router
 
@@ -45,6 +47,7 @@ async def lifespan(app: FastAPI):
     app.state.lock = ParentLock(conn, roster.parents)
     image_dir = Path("data" if s.db_file == ":memory:" else Path(s.db_file).parent) / "recipes"
     app.state.recipes = RecipeStore(conn, image_dir, now=now_in(s.tz))
+    app.state.meals = MealPlan(conn, app.state.recipes)
     claude = None
     if s.anthropic_api_key:
         import anthropic  # only needed when the assistant is switched on
@@ -64,6 +67,7 @@ app.include_router(chores_router)
 app.include_router(auth_router)
 app.include_router(agent_router)
 app.include_router(recipes_router)
+app.include_router(meals_router)
 
 
 def _make_agent(s, conn, claude) -> Agent:
