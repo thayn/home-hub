@@ -108,6 +108,49 @@ READ_TOOLS: list[dict] = [
     },
 ]
 
+MEAL_READ_TOOLS: list[dict] = [
+    {
+        "name": "get_meal_plan",
+        "description": "Planned dinners by day: a saved recipe (with its id) or a note like "
+                       "'Pizza night'; title null = nothing planned.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "start": {"type": "string", "description": "YYYY-MM-DD; default today"},
+                "days": {"type": "integer", "minimum": 1, "maximum": 14, "default": 7},
+            },
+        },
+    },
+    {
+        "name": "find_saved_recipes",
+        "description": "Search the family's saved recipes by name or ingredient (empty query = "
+                       "most recent). Returns id, title and total time.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+        },
+    },
+]
+
+MEAL_WRITE_TOOLS: list[dict] = [
+    {
+        "name": "plan_dinner",
+        "description": "Propose setting a day's dinner, replacing what's planned. Use recipe_id "
+                       "for a saved recipe (find it with find_saved_recipes first) or note for "
+                       "anything else ('Tacos', 'Leftovers'). Nothing changes until the person "
+                       "confirms.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "YYYY-MM-DD"},
+                "recipe_id": {"type": "integer"},
+                "note": {"type": "string", "maxLength": 80},
+            },
+            "required": ["date"],
+        },
+    },
+]
+
 WRITE_TOOLS: list[dict] = [
     {
         "name": "add_list_items",
@@ -126,7 +169,7 @@ WRITE_TOOLS: list[dict] = [
     },
 ]
 
-WRITE_NAMES = {t["name"] for t in WRITE_TOOLS}
+WRITE_NAMES = {t["name"] for t in WRITE_TOOLS + MEAL_WRITE_TOOLS}
 
 
 @dataclass
@@ -140,6 +183,10 @@ class Hub:
     add_items: Callable[[str, list[str]], Awaitable[None]]
     kid_day: Callable[[str], dict]
     now: Callable[[], datetime]
+    # Dinner plan and saved recipes (optional: tools appear only when provided).
+    meal_days: Callable[[date, int], list[dict]] | None = None
+    recipe_search: Callable[[str], list[dict]] | None = None
+    plan_dinner: Callable[[date, int | None, str | None], dict] | None = None
 
 
 @dataclass
@@ -245,9 +292,39 @@ class Agent:
             if p is None or p.role != "child":
                 raise AgentError(f"{args['person']!r} isn't one of the kids.")
             return h.kid_day(p.id)
+        if name == "get_meal_plan" and h.meal_days:
+            start = date.fromisoformat(args["start"]) if args.get("start") else h.now().date()
+            return h.meal_days(start, max(1, min(14, int(args.get("days", 7)))))
+        if name == "find_saved_recipes" and h.recipe_search:
+            return [{k: r[k] for k in ("id", "title", "total_time")}
+                    for r in h.recipe_search(str(args.get("query", ""))[:100])[:15]]
         raise AgentError(f"Unknown tool {name}")
 
     async def _propose(self, name: str, args: dict) -> str:
+        if name == "plan_dinner" and self.hub.plan_dinner:
+            try:
+                day = date.fromisoformat(str(args.get("date", "")))
+            except ValueError as exc:
+                raise AgentError("Give the date as YYYY-MM-DD.") from exc
+            if day < self.hub.now().date():
+                raise AgentError("That day has passed.")
+            rid, note = args.get("recipe_id"), str(args.get("note") or "").strip()[:80]
+            if (rid is None) == (not note):
+                raise AgentError("Give either recipe_id or note.")
+            if rid is not None:
+                found = [r for r in self.hub.recipe_search("") if r["id"] == int(rid)]
+                if not found:
+                    raise AgentError(f"No saved recipe with id {rid}.")
+                what = found[0]["title"]
+            else:
+                what = note
+            now = self.hub.meal_days(day, 1)[0]["title"]
+            args.clear()
+            args.update({"date": day.isoformat(), "recipe_id": None if rid is None else int(rid),
+                         "note": note or None, "what": what})
+            when = "tonight" if day == self.hub.now().date() else f"{day:%a}, {day:%b} {day.day}"
+            swap = f" (instead of {now})" if now and now != what else ""
+            return f"Plan {what} for dinner {when}{swap}?"
         if name == "add_list_items":
             sl = self._resolve_list(args["list"], await self.hub.lists())
             items = [str(i).strip() for i in args.get("items", []) if str(i).strip()][:20]
@@ -260,6 +337,10 @@ class Agent:
         raise AgentError(f"Unknown tool {name}")
 
     async def _run_write(self, p: Pending) -> str:
+        if p.name == "plan_dinner":
+            day = date.fromisoformat(p.input["date"])
+            self.hub.plan_dinner(day, p.input["recipe_id"], p.input["note"])
+            return f"Planned {p.input['what']} for dinner on {day:%A}."
         if p.name == "add_list_items":
             await self.hub.add_items(p.input["list"], p.input["items"])
             sl = self._resolve_list(p.input["list"], await self.hub.lists())
@@ -284,7 +365,8 @@ class Agent:
         ]
 
     def _tools(self) -> list[dict]:
-        tools = [dict(t) for t in READ_TOOLS + WRITE_TOOLS]
+        meals = MEAL_READ_TOOLS + MEAL_WRITE_TOOLS if self.hub.meal_days else []
+        tools = [dict(t) for t in READ_TOOLS + WRITE_TOOLS + meals]
         tools[-1]["cache_control"] = {"type": "ephemeral"}  # cache the whole tool block
         return tools
 

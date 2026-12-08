@@ -13,8 +13,13 @@ import sqlite3
 from datetime import date, timedelta
 
 from .recipes import RecipeStore
+from .shopping import shopping_name
 
 IDEA_FRESH_DAYS = 14  # an idea skips recipes planned within this many days
+# Usually already in the pantry: listed for the week but left unticked.
+STAPLES = {"salt", "kosher salt", "sea salt", "pepper", "black pepper", "salt and pepper",
+           "water", "ice", "olive oil", "vegetable oil", "oil", "cooking spray", "sugar",
+           "all-purpose flour", "flour", "baking soda", "baking powder", "vanilla extract"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meal_plan (
@@ -73,6 +78,26 @@ class MealPlan:
             " ON CONFLICT (day) DO UPDATE SET recipe_id = excluded.recipe_id, title = excluded.title",
             (d.isoformat(), recipe_id, title))
         return self.day(d)
+
+    def shopping(self, start: date, days: int, on_list: set[str]) -> list[dict]:
+        """What the planned recipes need, once each: the shopping name, which dinners need
+        it, whether it's a pantry staple, and whether it's already on the list (by name)."""
+        have = {n.strip().lower() for n in on_list}
+        out: dict[str, dict] = {}
+        for e in self.days(start, days):
+            if not e["recipe"]:
+                continue
+            r = self.recipes.get(e["recipe"]["id"])
+            for line in r["ingredients"]:
+                name = shopping_name(line)
+                if not name:
+                    continue
+                key = name.lower()
+                item = out.setdefault(key, {"name": name, "recipes": [], "staple": key in STAPLES,
+                                            "already": key in have})
+                if r["title"] not in item["recipes"]:
+                    item["recipes"].append(r["title"])
+        return sorted(out.values(), key=lambda i: (i["already"], i["staple"], i["name"].lower()))
 
     def clear(self, d: date) -> None:
         self.db.execute("DELETE FROM meal_plan WHERE day = ?", (d.isoformat(),))

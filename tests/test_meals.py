@@ -114,3 +114,32 @@ def test_api(monkeypatch, tmp_path):
         assert c.delete(f"/api/meals/{today}").json() == {"ok": True}
         assert c.get("/api/meals/tonight").json() == {"date": today.isoformat(), "planned": None,
                                                        "idea": None}
+
+
+def _save(plan, title, ingredients, i):
+    asyncio.run(plan.recipes.save(Recipe(title, f"https://b.test/{i}", ingredients, ["Cook."]),
+                                  "blog", NoFetch()))
+    return rid(plan, title)
+
+
+def test_week_shopping_merges_flags_and_sorts(plan):
+    tacos = _save(plan, "Tacos", ["1 lb ground beef", "8 tortillas", "Salt and pepper to taste",
+                                  "1 onion, diced"], 10)
+    chili = _save(plan, "Chili", ["2 lb ground beef", "1 large onion, chopped", "Kosher salt"], 11)
+    plan.plan(MON, tacos)
+    plan.plan(MON + timedelta(1), note="Pizza night")
+    plan.plan(MON + timedelta(2), chili)
+    plan.plan(MON + timedelta(9), rid(plan, "Paella"))  # outside the week
+    items = plan.shopping(MON, 7, on_list={"tortillas ", "Milk"})
+    by = {i["name"]: i for i in items}
+    assert set(by) == {"Ground beef", "Tortillas", "Salt and pepper", "Onion", "Kosher salt"}
+    assert by["Ground beef"]["recipes"] == ["Tacos", "Chili"]  # once, both dinners
+    assert by["Kosher salt"]["staple"] and by["Salt and pepper"]["staple"]
+    assert by["Tortillas"]["already"] and not by["Onion"]["already"]
+    # to buy first, then staples, then what's already on the list
+    assert [i["name"] for i in items] == ["Ground beef", "Onion", "Kosher salt", "Salt and pepper",
+                                          "Tortillas"]
+
+
+def test_week_shopping_empty_plan(plan):
+    assert plan.shopping(MON, 7, set()) == []

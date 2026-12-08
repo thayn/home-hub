@@ -36,6 +36,26 @@ async def week(
     return {"today": today.isoformat(), "days": _plan(request).days(start_day or today, days)}
 
 
+@router.get("/shopping")
+async def week_shopping(
+    request: Request,
+    start_day: Annotated[date | None, Query(alias="start")] = None,
+    days: Annotated[int, Query(ge=1, le=14)] = 7,
+) -> dict:
+    """Ingredients for the planned dinners, checked against the default list."""
+    household = request.app.state.household
+    grocery = next((sl for sl in household.lists.values() if sl.default), None)
+    if grocery is None:
+        raise HTTPException(409, "No default shopping list is set up.")
+    try:
+        on_list = {i.get("summary", "") for i in await request.app.state.ha.todo_items(grocery.entity_id)
+                   if i.get("status") != "completed"}
+    except Exception:  # noqa: BLE001 - still useful without the comparison
+        on_list = set()
+    return {"list": {"id": grocery.id, "name": grocery.name},
+            "items": _plan(request).shopping(start_day or _today(request), days, on_list)}
+
+
 @router.get("/tonight")
 async def tonight(request: Request) -> dict:
     return _plan(request).tonight(_today(request))

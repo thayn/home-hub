@@ -91,8 +91,10 @@ def _make_agent(s, conn, claude) -> Agent:
         eng.refresh(eng.today())
         return eng.kid_day(person, eng.today())
 
+    meals, recipes = app.state.meals, app.state.recipes
     hub = Hub(household=app.state.household, agenda=agenda_days, lists=all_lists,
-              list_items=items_of, add_items=add_items, kid_day=kid_day, now=eng.now)
+              list_items=items_of, add_items=add_items, kid_day=kid_day, now=eng.now,
+              meal_days=meals.days, recipe_search=recipes.list, plan_dinner=meals.plan)
     return Agent(claude, hub, db=conn,
                  model=s.agent_model)
 
@@ -222,6 +224,26 @@ async def set_item(list_id: str, uid: str, body: ItemState) -> dict:
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"Home Assistant error for {sl.name}: {exc}") from exc
     return {"ok": True}
+
+
+class NewItems(BaseModel):
+    names: list[str] = Field(min_length=1, max_length=60)
+
+
+@app.post("/api/lists/{list_id}/items/bulk", status_code=201)
+async def add_items_bulk(list_id: str, body: NewItems) -> dict:
+    """Add several items (e.g. a week of dinner ingredients); reports how many made it."""
+    sl = _list_or_404(list_id)
+    names = list(dict.fromkeys(n.strip()[:200] for n in body.names if n.strip()))
+    added = 0
+    for n in names:
+        try:
+            await app.state.ha.todo_add(sl.entity_id, n)
+            added += 1
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"Added {added} of {len(names)} to {sl.name}, then "
+                                     f"Home Assistant failed: {exc}") from exc
+    return {"ok": True, "added": added, "list": sl.name}
 
 
 class Move(BaseModel):

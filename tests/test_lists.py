@@ -154,3 +154,26 @@ def test_move_failure_never_loses_the_item(monkeypatch):
         assert c.post("/api/lists/grocery/items/u1/move", json={"to": "grocery"}).status_code == 422
         assert c.post("/api/lists/grocery/items/u1/move", json={"to": "gifts"}).status_code == 404
     assert not rm.called
+
+
+@respx.mock
+def test_bulk_add_dedupes_and_reports(monkeypatch):
+    added = []
+    respx.post(ADD).mock(side_effect=lambda r: added.append(json.loads(r.content)["item"])
+                         or httpx.Response(200, json=[]))
+    with make_client(monkeypatch) as c:
+        r = c.post("/api/lists/grocery/items/bulk", json={"names": ["Onion", " Onion ", "Beef", ""]})
+        assert r.status_code == 201 and r.json()["added"] == 2
+        assert c.post("/api/lists/gifts/items/bulk", json={"names": ["x"]}).status_code == 404
+        assert c.post("/api/lists/grocery/items/bulk", json={"names": []}).status_code == 422
+    assert added == ["Onion", "Beef"]
+
+
+@respx.mock
+def test_week_shopping_endpoint_checks_the_default_list(monkeypatch, tmp_path):
+    monkeypatch.setenv("DB_FILE", str(tmp_path / "hub.sqlite"))
+    respx.post(GET).mock(return_value=items_response("todo.grocery", [
+        {"uid": "1", "summary": "Onion", "status": "needs_action"}]))
+    with make_client(monkeypatch) as c:
+        body = c.get("/api/meals/shopping").json()
+        assert body["list"] == {"id": "grocery", "name": "Grocery"} and body["items"] == []

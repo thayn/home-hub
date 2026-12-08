@@ -32,6 +32,6 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
          one-time WordPress blog import
    - [x] Dinner plan: a recipe or a note per day, week page, "Tonight" card on
          Home (the plan, or an idea of the day from our recipes)
-   - [ ] Next: the week's ingredients → Grocery (with Confirm); assistant can
-         plan dinners ("tacos on Tuesday")
+   - [x] The week's ingredients → Grocery (review, then one tap); assistant can
+         plan dinners ("tacos on Tuesday") with Confirm
 9. [ ] Voice: Whisper benchmark on the mini PC, then mic in the UI
