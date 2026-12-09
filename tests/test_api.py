@@ -37,7 +37,7 @@ def test_household_lists_people(monkeypatch):
 
 @respx.mock
 def test_agenda_shape(monkeypatch):
-    respx.get(f"{HA}/api/calendars/{CAL}").mock(
+    respx.get(url__regex=rf"{HA}/api/calendars/.*").mock(
         return_value=httpx.Response(
             200,
             json=[{"summary": "Dinner #all", "start": {"date": "2099-01-01"},
@@ -51,10 +51,30 @@ def test_agenda_shape(monkeypatch):
 
 
 @respx.mock
-def test_agenda_ha_error_is_502(monkeypatch):
-    respx.get(f"{HA}/api/calendars/{CAL}").mock(return_value=httpx.Response(401))
+def test_agenda_502_only_when_every_calendar_fails(monkeypatch):
+    respx.get(url__regex=rf"{HA}/api/calendars/.*").mock(return_value=httpx.Response(401))
     with make_client(monkeypatch) as c:
         assert c.get("/api/agenda").status_code == 502
+
+
+@respx.mock
+def test_one_failing_calendar_does_not_hide_the_others(monkeypatch):
+    from home_hub.household import load_household
+
+    cals = list(load_household(EXAMPLE).calendars.values())
+    assert len(cals) >= 2, "example household needs two calendars for this test"
+    bad, good = cals[0], cals[1]
+    respx.get(f"{HA}/api/calendars/{bad.entity_id}").mock(return_value=httpx.Response(401))
+    respx.get(f"{HA}/api/calendars/{good.entity_id}").mock(return_value=httpx.Response(
+        200, json=[{"summary": "Soccer #all", "start": {"date": "2099-01-01"}, "end": {"date": "2099-01-02"}}]))
+    for other in cals[2:]:
+        respx.get(f"{HA}/api/calendars/{other.entity_id}").mock(return_value=httpx.Response(200, json=[]))
+    with make_client(monkeypatch) as c:
+        r = c.get("/api/agenda?start=2099-01-01&days=1")
+    assert r.status_code == 200
+    body = r.json()
+    assert [m["name"] for m in body["unavailable"]] == [bad.name]
+    assert [e["title"] for e in body["days"][0]["events"]] == ["Soccer"]
 
 
 def test_ui_is_served(monkeypatch):
@@ -66,6 +86,8 @@ def test_ui_is_served(monkeypatch):
 
 @respx.mock
 def test_agenda_from_a_given_start_day(monkeypatch):
+    respx.get(url__regex=rf"{HA}/api/calendars/calendar\.family.*").mock(
+        return_value=httpx.Response(200, json=[]))
     route = respx.get(f"{HA}/api/calendars/{CAL}").mock(
         return_value=httpx.Response(200, json=[
             {"summary": "Recital #sam", "start": {"dateTime": "2027-01-15T18:00:00-08:00"},

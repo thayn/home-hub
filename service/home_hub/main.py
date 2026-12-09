@@ -1,5 +1,6 @@
 """FastAPI app: serves the kitchen UI and a small JSON API."""
 
+import logging
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -70,6 +71,8 @@ async def lifespan(app: FastAPI):
     yield
     await app.state.ha.close()
 
+
+log = logging.getLogger("home_hub")
 
 app = FastAPI(title="home-hub", lifespan=lifespan)
 app.include_router(chores_router)
@@ -146,12 +149,19 @@ async def agenda(
         start = datetime.combine(start_day, time(0), tzinfo=tz)
     end = start + timedelta(days=days)
     raw: dict[str, list[dict]] = {}
-    for cal_id in h.calendars:
+    unavailable: list[dict] = []
+    # One calendar failing (an integration needing an update or a new sign-in) must not
+    # hide the others: show what we have and say which calendar is missing.
+    for cal_id, cal in h.calendars.items():
         try:
             raw[cal_id] = await app.state.ha.events(cal_id, start, end)
         except httpx.HTTPError as exc:
-            raise HTTPException(502, f"Home Assistant error for {cal_id}: {exc}") from exc
-    return {"days": build_agenda(raw, h, start.date(), days, tz)}
+            log.warning("calendar %s unavailable: %s", cal_id, exc)
+            unavailable.append({"id": cal_id, "name": cal.name, "error": str(exc)[:200]})
+    if h.calendars and len(unavailable) == len(h.calendars):
+        raise HTTPException(502, "Home Assistant didn't return any calendars: "
+                                 + unavailable[0]["error"])
+    return {"days": build_agenda(raw, h, start.date(), days, tz), "unavailable": unavailable}
 
 
 # --- Shopping lists -------------------------------------------------------

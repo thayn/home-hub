@@ -44,6 +44,12 @@ name = "Dad — Hotmail"
 covers = ["dad"]
 visibility = "family"
 
+[[calendars]]
+entity_id = "calendar.family"
+name = "Family"
+covers = ["all"]
+visibility = "family"
+
 # Shopping lists shown on the hub — an ALLOWLIST. Only these HA to-do entities
 # are ever read or written; every other list (e.g. gift lists) is never fetched.
 # entity_id: HA → Settings → Entities → search "todo."

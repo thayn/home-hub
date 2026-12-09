@@ -153,6 +153,8 @@
     if (seq !== loadSeq) return;                 // a newer navigation won
     if (!r.ok) { Hub.toast('Couldn’t load the calendar'); return; }
     days = r.data.days;
+    const missing = r.data.unavailable || [];
+    if (missing.length) Hub.toast(`${missing.map((m) => m.name).join(' and ')} isn’t updating. Check Home Assistant.`);
     render();
   }
 
