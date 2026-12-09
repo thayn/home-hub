@@ -100,3 +100,13 @@ def test_agenda_from_a_given_start_day(monkeypatch):
     assert [e["title"] for e in day15["events"]] == ["Recital"]
     sent = route.calls[0].request.url.params
     assert sent["start"].startswith("2027-01-01T00:00:00") and sent["end"].startswith("2027-02-12")
+
+
+def test_pages_are_never_served_stale(monkeypatch):
+    with make_client(monkeypatch) as c:
+        for path in ("/", "/common.js", "/common.css", "/recipes.html"):
+            r = c.get(path)
+            assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", path
+        etag = c.get("/common.js").headers["etag"]
+        again = c.get("/common.js", headers={"if-none-match": etag})
+        assert again.status_code == 304 and again.headers["cache-control"] == "no-cache"
