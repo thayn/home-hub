@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     tz: str = "America/Los_Angeles"
     anthropic_api_key: str = ""  # empty = assistant switched off; the rest of the hub still works
     agent_model: str = "claude-sonnet-5-5"
+    voice_model: str = "tiny.en"  # local speech-to-text; "" = off (also off without the voice extra)
+    voice_threads: int = 4
     recipes_allow_private: bool = False  # local testing only: lets recipe fetches reach the LAN
 
 

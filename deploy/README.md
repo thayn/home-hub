@@ -152,6 +152,15 @@ nightly container backup covers them too.
    `Killed`, give the container more memory (Proxmox → 100 → Resources → Memory)
    or try only the smaller models: `--models tiny.en base.en`.
 
+## Voice in the Ask box (optional)
+
+With the voice extra installed (see above), the hub loads a small speech model
+(`VOICE_MODEL`, default `tiny.en`) at startup and the Ask box shows a mic button.
+Tap it, speak, and pause; the audio is turned into text on the hub and never leaves
+it. To switch models, set `VOICE_MODEL=base.en` in `.env` and restart; `VOICE_MODEL=`
+(empty) turns voice off. Browsers only offer the mic on https pages, so the mic
+button stays hidden in Fully Kiosk until the hub is served over https.
+
 ## Updating
 
 ```bash
