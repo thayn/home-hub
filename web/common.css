@@ -65,3 +65,12 @@ button { font: inherit; cursor: pointer; }
 .pad-cancel { min-height: 56px; padding: 0 30px; border-radius: 28px; border: 2px solid #D1D5DB;
               background: #fff; font-size: 22px; font-weight: 700; color: #18212B; }
 [hidden] { display: none !important; }
+
+/* Voice: mic button next to a text field, and its level bar. */
+.mic[type="button"] { width: 60px; min-width: 60px; min-height: 60px; padding: 0; border-radius: 30px; display: flex;
+       align-items: center; justify-content: center; background: #fff; color: #18212B;
+       border: 2px solid #E5E7EB; flex: none; }
+.mic[type="button"].on { background: #B91C1C; border-color: #B91C1C; color: #fff; }
+.mic[type="button"].busy { opacity: .5; }
+.voice-level { height: 8px; border-radius: 4px; background: #E5E7EB; overflow: hidden; margin-top: 10px; }
+.voice-level div { height: 100%; width: 0; background: #B91C1C; transition: width .05s linear; }
