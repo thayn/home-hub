@@ -236,6 +236,137 @@ const Hub = (() => {
     grid.addEventListener('pointercancel', () => { drawing = false; reset(); });
   }
 
+  // ------------------------------------------------------------ voice input
+  // Tap a mic button, speak, pause: the hub turns the audio into text on its own CPU
+  // (/api/voice/transcribe) and the page gets the text. Speech is judged against the
+  // room's background noise (measured first), so a quiet mic still counts as speech.
+  // The browser only offers the mic on https pages.
+  const V = {
+    MAX_MS: 15000,        // hard cap
+    SILENCE_MS: 2000,     // pause this long after speaking = done
+    MIN_SPEECH_MS: 2500,  // never stop sooner than this after you start talking
+    CALIBRATE_MS: 350,    // listen to the room before judging
+    OVER_NOISE: 2.2,      // speech = this much louder than the room
+    MIN_RMS: 0.006,
+  };
+  let voiceOn = null;     // null = not asked yet
+  let listening = null;   // the one active recording, on any page
+
+  async function voiceReady() {
+    if (voiceOn === null) {
+      const canRecord = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia
+                                && typeof MediaRecorder !== 'undefined');
+      const r = canRecord ? await api('/api/voice/status') : { ok: false };
+      voiceOn = Boolean(r.ok && r.data && r.data.enabled);
+    }
+    return voiceOn;
+  }
+
+  function tone(freq, ms) {  // earcons: high = listening, low = done
+    try {
+      const c = new (window.AudioContext || window.webkitAudioContext)();
+      const o = c.createOscillator(), g = c.createGain();
+      o.frequency.value = freq; g.gain.value = 0.08;
+      o.connect(g); g.connect(c.destination); o.start();
+      setTimeout(() => { o.stop(); c.close(); }, ms);
+    } catch (e) { /* no audio output: fine */ }
+  }
+
+  // attachVoice({ button, level, input, onText }): shows the button when voice works,
+  // and calls onText(text) with what was said. `level` is an optional bar element.
+  function attachVoice({ button, level, input, onText }) {
+    const idle = input ? input.placeholder : '';
+    voiceReady().then((ok) => { button.hidden = !ok; });
+    button.addEventListener('click', () => {
+      if (listening && listening.button === button) listening.stop();
+      else start();
+    });
+
+    async function start() {
+      if (listening) listening.stop();
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(
+          { audio: { autoGainControl: true, noiseSuppression: true, echoCancellation: true } });
+      } catch (e) {
+        toast(e.name === 'NotAllowedError' ? 'The microphone isn’t allowed on this screen.'
+                                           : 'Couldn’t open the microphone.');
+        return;
+      }
+      tone(880, 120);
+      button.classList.add('on');
+      if (input) input.placeholder = 'Listening… just pause when you’re done';
+      if (level) level.hidden = false;
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const an = ctx.createAnalyser(); an.fftSize = 1024;
+      ctx.createMediaStreamSource(stream).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      const chunks = [];
+      const rec = new MediaRecorder(stream);
+      rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+      let heard = false, firstSpeech = 0, quietSince = performance.now();
+      let noise = 0, noiseN = 0, smooth = 0, stopped = false;
+      const started = performance.now();
+
+      const stop = () => {
+        if (stopped) return;
+        stopped = true; listening = null;
+        if (rec.state !== 'inactive') rec.stop();
+        stream.getTracks().forEach((t) => t.stop());
+        ctx.close();
+        tone(440, 120);
+        button.classList.remove('on');
+        if (level) level.hidden = true;
+      };
+      listening = { button, stop };
+
+      (function watch() {
+        if (stopped) return;
+        an.getFloatTimeDomainData(buf);
+        let sum = 0; for (const v of buf) sum += v * v;
+        const rms = Math.sqrt(sum / buf.length);
+        if (level && level.firstChild) level.firstChild.style.width = Math.min(100, rms * 500) + '%';
+        const now = performance.now();
+        smooth = smooth * 0.7 + rms * 0.3;        // ride over gaps between syllables
+        if (now - started < V.CALIBRATE_MS) {      // the room before you speak
+          noise += rms; noiseN += 1;
+          requestAnimationFrame(watch); return;
+        }
+        const floor = noiseN ? noise / noiseN : 0;
+        if (smooth > Math.max(floor * V.OVER_NOISE, V.MIN_RMS)) {
+          if (!heard) { heard = true; firstSpeech = now; }
+          quietSince = now;
+        }
+        const longEnough = heard && now - firstSpeech > V.MIN_SPEECH_MS;
+        if ((longEnough && now - quietSince > V.SILENCE_MS) || now - started > V.MAX_MS) { stop(); return; }
+        requestAnimationFrame(watch);
+      })();
+
+      rec.onstop = async () => {
+        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+        if (!heard || blob.size < 1000) {
+          if (input) input.placeholder = idle;
+          toast('Didn’t hear anything — tap the mic and try again.');
+          return;
+        }
+        button.classList.add('busy'); button.disabled = true;
+        if (input) input.placeholder = 'Working out what you said…';
+        let r;
+        try {
+          const res = await fetch('/api/voice/transcribe',
+            { method: 'POST', headers: { 'Content-Type': blob.type.split(';')[0] }, body: blob });
+          r = { ok: res.ok, data: await res.json().catch(() => null) };
+        } catch (e) { r = { ok: false, data: null }; }
+        button.classList.remove('busy'); button.disabled = false;
+        if (input) input.placeholder = idle;
+        if (!r.ok) { toast((r.data && r.data.detail) || 'Couldn’t make that out.'); return; }
+        if (!r.data.text) { toast('Didn’t catch that — try again?'); return; }
+        onText(r.data.text);
+      };
+      rec.start();
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', renderPill);
-  return { el, money, pay, api, unlock, lock, getSession, toast };
+  return { el, money, pay, api, unlock, lock, getSession, toast, attachVoice };
 })();

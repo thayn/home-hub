@@ -97,8 +97,14 @@
     <form class="row" id="findform" autocomplete="off">
       <input id="findq" enterkeyhint="search" maxlength="500" aria-label="Find a recipe online"
              placeholder="chocolate chip cookies, or paste a link">
+      <button type="button" class="mic" id="findmic" aria-label="Say what to cook" hidden>
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
+      </button>
       <button type="submit" id="findbtn">Find</button>
     </form>
+    <div class="voice-level" id="findlevel" hidden><div></div></div>
     <p class="status" id="findstatus" role="status"></p>
     <div class="grid" id="found"></div>
   </section>
@@ -108,7 +114,13 @@
     <div class="row">
       <input id="q" type="search" enterkeyhint="search" aria-label="Search our recipes"
              placeholder="Search by name or ingredient">
+      <button type="button" class="mic" id="qmic" aria-label="Say a recipe or ingredient" hidden>
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
+      </button>
     </div>
+    <div class="voice-level" id="qlevel" hidden><div></div></div>
     <div class="grid" id="mine"></div>
   </section>
 </main>
@@ -143,6 +155,24 @@
 <script>
   // Recipe text comes from the web: build nodes, textContent only.
   const { el, api, toast } = Hub;
+
+  // Voice: say "chocolate chip cookies" to search the web, or "lamb" to search ours.
+  Hub.attachVoice({
+    button: document.getElementById('findmic'), level: document.getElementById('findlevel'),
+    input: document.getElementById('findq'),
+    onText: (t) => {
+      document.getElementById('findq').value = t.replace(/[.?!]+$/, '');
+      document.getElementById('findform').requestSubmit();
+    },
+  });
+  Hub.attachVoice({
+    button: document.getElementById('qmic'), level: document.getElementById('qlevel'),
+    input: document.getElementById('q'),
+    onText: (t) => {
+      document.getElementById('q').value = t.replace(/[.?!]+$/, '');
+      loadMine();
+    },
+  });
   let open = null;            // recipe shown in the sheet
   let disarm = null;
 
