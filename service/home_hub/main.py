@@ -26,6 +26,7 @@ from .meals import MealPlan
 from .meals_api import router as meals_router
 from .recipes import Fetcher, RecipeFinder, RecipeStore
 from .recipes_api import router as recipes_router
+from .voice import Transcriber
 from .voice_api import router as voice_router
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
@@ -56,6 +57,12 @@ async def lifespan(app: FastAPI):
 
         claude = anthropic.AsyncAnthropic(api_key=s.anthropic_api_key)
     app.state.agent = _make_agent(s, conn, claude) if claude else None
+    app.state.transcriber = None
+    if s.voice_model and Transcriber.available():
+        hh = app.state.household
+        hint = [p.name for p in hh.people.values()] + [sl.name for sl in hh.lists.values()]
+        app.state.transcriber = Transcriber(s.voice_model, s.voice_threads, hint)
+        app.state.transcriber.start()
     app.state.recipe_finder = RecipeFinder(
         claude, s.agent_model, Fetcher(allow_private=s.recipes_allow_private), app.state.recipes,
         on_usage=lambda u: log_usage(conn, s.agent_model, u, now_in(s.tz)()),

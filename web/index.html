@@ -93,6 +93,12 @@
   /* Assistant */
   .ask .add { margin: 8px 0 0; }
   .ask .add input { background: #fff; }
+  .ask .mic { width: 60px; min-width: 60px; padding: 0; display: flex; align-items: center;
+              justify-content: center; background: #fff; color: #18212B; border: 2px solid #E5E7EB; }
+  .ask .mic.on { background: #B91C1C; border-color: #B91C1C; color: #fff; }
+  .ask .mic.busy { opacity: .5; }
+  .ask .listen { height: 8px; border-radius: 4px; background: #E5E7EB; overflow: hidden; margin-top: 10px; }
+  .ask .listen div { height: 100%; width: 0; background: #B91C1C; transition: width .05s linear; }
   .thread { display: flex; flex-direction: column; gap: 10px; }
   .thread:empty { display: none; }
   .msg { max-width: 85%; padding: 12px 20px; border-radius: 22px; font-size: 24px; line-height: 1.35;
@@ -161,8 +167,14 @@
     <form class="add" id="askform" autocomplete="off">
       <input id="askinput" enterkeyhint="send" maxlength="500" aria-label="Ask the hub"
              placeholder="Ask: what’s on tomorrow? add milk to Costco…">
+      <button type="button" class="mic" id="askmic" aria-label="Speak your question" hidden>
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
+      </button>
       <button type="submit">Ask</button>
     </form>
+    <div class="listen" id="asklevel" hidden><div></div></div>
   </section>
 
   <section class="card">
@@ -627,6 +639,102 @@
     if (r.data.reply && !dup) bubble('bot', r.data.reply);
     if (r.data.pending) proposal(r.data.pending);
     idle();
+  });
+
+  // ---- Talk to the Ask box. Tap the mic, speak; it stops when you pause (or tap again),
+  // the hub turns the audio into text locally, and the question is asked as if typed.
+  // Needs an https page (or Chrome's insecure-origin flag) for the browser to offer the mic.
+  const VOICE_MAX_MS = 10000, SILENCE_MS = 1200, SPEECH_RMS = 0.02;
+  let voice = null;   // { rec, stream, ctx, stopTimer }
+
+  function tone(freq, ms) {     // earcons: high = listening, low = done
+    try {
+      const c = new (window.AudioContext || window.webkitAudioContext)();
+      const o = c.createOscillator(), g = c.createGain();
+      o.frequency.value = freq; g.gain.value = 0.08;
+      o.connect(g); g.connect(c.destination); o.start();
+      setTimeout(() => { o.stop(); c.close(); }, ms);
+    } catch (e) { /* no audio output: fine */ }
+  }
+
+  async function startVoice() {
+    const mic = document.getElementById('askmic');
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(
+        { audio: { autoGainControl: true, noiseSuppression: true, echoCancellation: true } });
+    } catch (e) {
+      Hub.toast(e.name === 'NotAllowedError' ? 'The microphone isn’t allowed on this screen.' : 'Couldn’t open the microphone.');
+      return;
+    }
+    tone(880, 120);
+    mic.classList.add('on');
+    document.getElementById('askinput').placeholder = 'Listening… just pause when you’re done';
+    const level = document.getElementById('asklevel');
+    level.hidden = false;
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const an = ctx.createAnalyser(); an.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Float32Array(an.fftSize);
+    const chunks = [];
+    const rec = new MediaRecorder(stream);
+    rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+    voice = { rec, stream, ctx };
+    let heard = false, quietSince = performance.now();
+    const started = performance.now();
+    (function watch() {
+      if (!voice || voice.rec !== rec) return;
+      an.getFloatTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += v * v;
+      const rms = Math.sqrt(sum / buf.length);
+      level.firstChild.style.width = Math.min(100, rms * 500) + '%';
+      const now = performance.now();
+      if (rms > SPEECH_RMS) { heard = true; quietSince = now; }
+      if ((heard && now - quietSince > SILENCE_MS) || now - started > VOICE_MAX_MS) { stopVoice(); return; }
+      requestAnimationFrame(watch);
+    })();
+    rec.onstop = () => sendVoice(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), heard);
+    rec.start();
+  }
+
+  function stopVoice() {
+    if (!voice) return;
+    const { rec, stream, ctx } = voice;
+    voice = null;
+    if (rec.state !== 'inactive') rec.stop();
+    stream.getTracks().forEach((t) => t.stop());
+    ctx.close();
+    tone(440, 120);
+    document.getElementById('askmic').classList.remove('on');
+    document.getElementById('asklevel').hidden = true;
+  }
+
+  async function sendVoice(blob, heard) {
+    if (!heard || blob.size < 1000) { Hub.toast('Didn’t hear anything — tap the mic and try again.'); return; }
+    const mic = document.getElementById('askmic');
+    const input = document.getElementById('askinput');
+    mic.classList.add('busy'); mic.disabled = true;
+    input.placeholder = 'Working out what you said…';
+    let r;
+    try {
+      const res = await fetch('/api/voice/transcribe',
+        { method: 'POST', headers: { 'Content-Type': blob.type.split(';')[0] }, body: blob });
+      r = { ok: res.ok, data: await res.json().catch(() => null) };
+    } catch (e) { r = { ok: false, data: null }; }
+    mic.classList.remove('busy'); mic.disabled = false;
+    input.placeholder = 'Ask: what’s on tomorrow? add milk to Costco…';
+    if (!r.ok) { Hub.toast((r.data && r.data.detail) || 'Couldn’t make that out.'); return; }
+    if (!r.data.text) { Hub.toast('Didn’t catch that — try again?'); return; }
+    input.value = r.data.text;
+    document.getElementById('askform').requestSubmit();
+  }
+
+  document.getElementById('askmic').addEventListener('click', () => (voice ? stopVoice() : startVoice()));
+
+  Hub.api('/api/voice/status').then((r) => {
+    const canRecord = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia
+                              && typeof MediaRecorder !== 'undefined');
+    document.getElementById('askmic').hidden = !(r.ok && r.data.enabled && canRecord);
   });
 
   Hub.api('/api/agent/status').then((r) => {
