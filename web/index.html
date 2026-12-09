@@ -136,6 +136,8 @@
       font: inherit; font-size: 21px; font-weight: 700; display: inline-flex; align-items: center;
       text-decoration: none; border: 2px solid #18212B; background: #fff; color: #18212B; }
   .tonight .btns .primary { background: #18212B; color: #fff; }
+  .calwarn { font-size: 20px; color: #92400E; background: #FEF3C7; border-radius: 14px;
+             padding: 10px 16px; margin: 0 0 12px; }
   .offline { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
              background: #18212B; color: #fff; padding: 10px 20px; border-radius: 20px;
              font-size: 20px; display: none; }
@@ -179,6 +181,7 @@
 
   <section class="card">
     <h2>Today <span><small id="count"></small><a class="callink" id="cal-today" href="calendar.html">Calendar →</a></span></h2>
+    <p class="calwarn" id="calwarn" hidden></p>
     <div id="today"><p class="muted">Loading…</p></div>
   </section>
 
@@ -388,13 +391,24 @@
     }
   }
 
+  // A calendar Home Assistant couldn't give us (needs an update or a new sign-in).
+  function calWarn(missing) {
+    const w = document.getElementById('calwarn');
+    w.hidden = !missing.length;
+    w.textContent = missing.length
+      ? `${missing.map((m) => m.name).join(' and ')} isn’t updating. Check Home Assistant: Settings → Repairs.`
+      : '';
+  }
+
   async function load() {
     const off = document.getElementById('offline');
     try {
       const [h, a] = await Promise.all([fetch('/api/household'), fetch('/api/agenda?days=4')]);
       if (!h.ok || !a.ok) throw new Error('bad response');
       household = await h.json();
-      days = (await a.json()).days;
+      const body = await a.json();
+      days = body.days;
+      calWarn(body.unavailable || []);
       off.style.display = 'none';
       renderPeople(); renderDays(); tick();
       loadApprovals();  // after household, so names and colors are known
