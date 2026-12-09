@@ -658,7 +658,13 @@
   // ---- Talk to the Ask box. Tap the mic, speak; it stops when you pause (or tap again),
   // the hub turns the audio into text locally, and the question is asked as if typed.
   // Needs an https page (or Chrome's insecure-origin flag) for the browser to offer the mic.
-  const VOICE_MAX_MS = 10000, SILENCE_MS = 1200, SPEECH_RMS = 0.02;
+  // When to stop listening. Speech is judged against the room's own background noise
+  // (measured in the first moments), so a quiet mic still counts normal talking as speech.
+  const VOICE_MAX_MS = 15000;   // hard cap
+  const SILENCE_MS = 2000;      // pause this long after speaking = done
+  const MIN_SPEECH_MS = 2500;   // never stop sooner than this after you start talking
+  const CALIBRATE_MS = 350;     // listen to the room before judging
+  const SPEECH_OVER_NOISE = 2.2, MIN_SPEECH_RMS = 0.006;
   let voice = null;   // { rec, stream, ctx, stopTimer }
 
   function tone(freq, ms) {     // earcons: high = listening, low = done
@@ -694,7 +700,8 @@
     const rec = new MediaRecorder(stream);
     rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
     voice = { rec, stream, ctx };
-    let heard = false, quietSince = performance.now();
+    let heard = false, firstSpeech = 0, quietSince = performance.now();
+    let noise = 0, noiseN = 0, smooth = 0;
     const started = performance.now();
     (function watch() {
       if (!voice || voice.rec !== rec) return;
@@ -703,8 +710,19 @@
       const rms = Math.sqrt(sum / buf.length);
       level.firstChild.style.width = Math.min(100, rms * 500) + '%';
       const now = performance.now();
-      if (rms > SPEECH_RMS) { heard = true; quietSince = now; }
-      if ((heard && now - quietSince > SILENCE_MS) || now - started > VOICE_MAX_MS) { stopVoice(); return; }
+      smooth = smooth * 0.7 + rms * 0.3;        // ride over gaps between syllables
+      if (now - started < CALIBRATE_MS) {        // the room before you speak
+        noise += rms; noiseN += 1;
+        requestAnimationFrame(watch); return;
+      }
+      const floor = noiseN ? noise / noiseN : 0;
+      const speaking = smooth > Math.max(floor * SPEECH_OVER_NOISE, MIN_SPEECH_RMS);
+      if (speaking) {
+        if (!heard) { heard = true; firstSpeech = now; }
+        quietSince = now;
+      }
+      const longEnough = heard && now - firstSpeech > MIN_SPEECH_MS;
+      if ((longEnough && now - quietSince > SILENCE_MS) || now - started > VOICE_MAX_MS) { stopVoice(); return; }
       requestAnimationFrame(watch);
     })();
     rec.onstop = () => sendVoice(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), heard);
