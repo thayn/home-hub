@@ -298,4 +298,18 @@ async def move_item(list_id: str, uid: str, body: Move) -> dict:
 
 
 # UI last so /api routes win.
-app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+class FreshPages(StaticFiles):
+    """Pages, scripts and styles: browsers must check for a newer copy every time.
+
+    Without this, the kiosk browser keeps old files for a while after an update and
+    can run a new page against an old common.js. Checking is cheap on the LAN: an
+    unchanged file answers 304 (ETag / Last-Modified)."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/", FreshPages(directory=WEB_DIR, html=True), name="web")

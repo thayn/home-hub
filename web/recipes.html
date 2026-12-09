@@ -157,7 +157,7 @@
   const { el, api, toast } = Hub;
 
   // Voice: say "chocolate chip cookies" to search the web, or "lamb" to search ours.
-  Hub.attachVoice({
+  if (Hub.attachVoice) Hub.attachVoice({
     button: document.getElementById('findmic'), level: document.getElementById('findlevel'),
     input: document.getElementById('findq'),
     onText: (t) => {
@@ -165,7 +165,7 @@
       document.getElementById('findform').requestSubmit();
     },
   });
-  Hub.attachVoice({
+  if (Hub.attachVoice) Hub.attachVoice({
     button: document.getElementById('qmic'), level: document.getElementById('qlevel'),
     input: document.getElementById('q'),
     onText: (t) => {

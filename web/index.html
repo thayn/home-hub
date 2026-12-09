@@ -650,7 +650,7 @@
   });
 
   // ---- Talk to the Ask box (shared voice input in common.js): the question is asked as if typed.
-  Hub.attachVoice({
+  if (Hub.attachVoice) Hub.attachVoice({
     button: document.getElementById('askmic'),
     level: document.getElementById('asklevel'),
     input: document.getElementById('askinput'),
