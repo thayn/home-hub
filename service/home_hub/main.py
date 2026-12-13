@@ -18,9 +18,11 @@ from .agent import Agent, Hub, log_usage
 from .agent_api import router as agent_router
 from .auth import ParentLock
 from .auth_api import router as auth_router
+from .calendar_api import router as calendar_router
 from .chores_api import now_in
 from .chores_api import router as chores_router
 from .config import get_settings
+from .events import EventWriter
 from .ha import HomeAssistant
 from .household import ShoppingList, load_household
 from .meals import MealPlan
@@ -52,6 +54,8 @@ async def lifespan(app: FastAPI):
     image_dir = app.state.data_dir / "recipes"
     app.state.recipes = RecipeStore(conn, image_dir, now=now_in(s.tz))
     app.state.meals = MealPlan(conn, app.state.recipes)
+    app.state.events = EventWriter(app.state.household, app.state.ha, s.tz,
+                                   today=app.state.chores.today)
     claude = None
     if s.anthropic_api_key:
         import anthropic  # only needed when the assistant is switched on
@@ -80,6 +84,7 @@ app.include_router(auth_router)
 app.include_router(agent_router)
 app.include_router(recipes_router)
 app.include_router(meals_router)
+app.include_router(calendar_router)
 app.include_router(voice_router)
 
 
@@ -107,7 +112,8 @@ def _make_agent(s, conn, claude) -> Agent:
     meals, recipes = app.state.meals, app.state.recipes
     hub = Hub(household=app.state.household, agenda=agenda_days, lists=all_lists,
               list_items=items_of, add_items=add_items, kid_day=kid_day, now=eng.now,
-              meal_days=meals.days, recipe_search=recipes.list, plan_dinner=meals.plan)
+              meal_days=meals.days, recipe_search=recipes.list, plan_dinner=meals.plan,
+              event_plan=app.state.events.plan, event_create=app.state.events.create)
     return Agent(claude, hub, db=conn,
                  model=s.agent_model)
 

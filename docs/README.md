@@ -35,3 +35,6 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
    - [x] The week's ingredients → Grocery (review, then one tap); assistant can
          plan dinners ("tacos on Tuesday") with Confirm
 9. [ ] Voice: Whisper benchmark on the mini PC, then mic in the UI
+
+- [x] Add calendar events: Calendar → ＋ Add (and Home → Today → ＋ Add), and the Ask box
+      ("dentist for Isaac Thursday at 3" → Confirm). Writes via HA calendar.create_event.

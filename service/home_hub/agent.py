@@ -28,6 +28,8 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
+from .events import EventError, parse_time
+
 MODEL = "claude-sonnet-5-5"
 MAX_STEPS = 6  # model calls per user message
 MAX_TOKENS = 1024
@@ -134,6 +136,30 @@ MEAL_READ_TOOLS: list[dict] = [
     },
 ]
 
+EVENT_TOOLS: list[dict] = [
+    {
+        "name": "add_event",
+        "description": "Propose adding an event to the family calendars. The hub picks the "
+                       "calendar (a person's own, or the family calendar with their #tag). "
+                       "Omit start_time for an all-day event; end_time defaults to an hour "
+                       "after start. people = ids of who it's for (empty = whole family). "
+                       "Check get_agenda first if the person asks about clashes. Nothing is "
+                       "added until the person confirms.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Short, e.g. 'Dentist'."},
+                "date": {"type": "string", "description": "YYYY-MM-DD"},
+                "start_time": {"type": "string", "description": "24-hour HH:MM"},
+                "end_time": {"type": "string", "description": "24-hour HH:MM"},
+                "people": {"type": "array", "items": {"type": "string"}},
+                "location": {"type": "string"},
+            },
+            "required": ["title", "date"],
+        },
+    },
+]
+
 # Opens a page on the screen (no data changes, so no confirmation needed).
 SCREEN_TOOLS: list[dict] = [
     {
@@ -192,7 +218,7 @@ WRITE_TOOLS: list[dict] = [
     },
 ]
 
-WRITE_NAMES = {t["name"] for t in WRITE_TOOLS + MEAL_WRITE_TOOLS}
+WRITE_NAMES = {t["name"] for t in WRITE_TOOLS + MEAL_WRITE_TOOLS + EVENT_TOOLS}
 
 
 @dataclass
@@ -210,6 +236,9 @@ class Hub:
     meal_days: Callable[[date, int], list[dict]] | None = None
     recipe_search: Callable[[str], list[dict]] | None = None
     plan_dinner: Callable[[date, int | None, str | None], dict] | None = None
+    # Calendar writes: plan (validates, picks the calendar) then create, after Confirm.
+    event_plan: Callable[..., Awaitable[Any]] | None = None
+    event_create: Callable[[Any], Awaitable[dict]] | None = None
 
 
 @dataclass
@@ -325,6 +354,22 @@ class Agent:
         raise AgentError(f"Unknown tool {name}")
 
     async def _propose(self, name: str, args: dict) -> str:
+        if name == "add_event" and self.hub.event_plan:
+            try:
+                day = date.fromisoformat(str(args.get("date", "")))
+            except ValueError as exc:
+                raise AgentError("Give the date as YYYY-MM-DD.") from exc
+            try:
+                plan = await self.hub.event_plan(
+                    title=str(args.get("title", "")), day=day,
+                    people=tuple(str(p).lower() for p in args.get("people") or ()),
+                    start=parse_time(args.get("start_time")), end=parse_time(args.get("end_time")),
+                    location=str(args.get("location") or ""))
+            except EventError as exc:
+                raise AgentError(str(exc)) from exc
+            args.clear()
+            args["plan"] = plan
+            return f"Add {plan.describe(self.hub.household, self.hub.now().date())}?"
         if name == "plan_dinner" and self.hub.plan_dinner:
             try:
                 day = date.fromisoformat(str(args.get("date", "")))
@@ -361,6 +406,10 @@ class Agent:
         raise AgentError(f"Unknown tool {name}")
 
     async def _run_write(self, p: Pending) -> str:
+        if p.name == "add_event":
+            plan = p.input["plan"]
+            await self.hub.event_create(plan)
+            return f"Added {plan.describe(self.hub.household, self.hub.now().date())}."
         if p.name == "plan_dinner":
             day = date.fromisoformat(p.input["date"])
             self.hub.plan_dinner(day, p.input["recipe_id"], p.input["note"])
@@ -391,6 +440,7 @@ class Agent:
     def _tools(self) -> list[dict]:
         meals = MEAL_READ_TOOLS + MEAL_WRITE_TOOLS if self.hub.meal_days else []
         meals += SCREEN_TOOLS if self.hub.recipe_search else []
+        meals += EVENT_TOOLS if self.hub.event_plan else []
         tools = [dict(t) for t in READ_TOOLS + WRITE_TOOLS + meals]
         tools[-1]["cache_control"] = {"type": "ephemeral"}  # cache the whole tool block
         return tools

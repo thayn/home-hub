@@ -161,6 +161,19 @@ it. To switch models, set `VOICE_MODEL=base.en` in `.env` and restart; `VOICE_MO
 (empty) turns voice off. Browsers only offer the mic on https pages, so the mic
 button stays hidden in Fully Kiosk until the hub is served over https.
 
+## Adding calendar events
+
+The hub adds events through Home Assistant and only offers calendars that Home
+Assistant says it can write to (Calendar → ＋ Add shows where an event will go).
+An event for one person goes on their own calendar when it's writable; otherwise on
+the family calendar with their `#tag` in the title, so the hub still shows it as theirs.
+
+- **Google Calendar:** Home Assistant → Settings → Devices & services → Google
+  Calendar → Configure: calendar access must be **read/write**.
+- **Microsoft 365 (MS365 Calendar):** Configure the integration and turn on
+  **Enable update** (`enable_update`), then sign in again when asked so it gets
+  write permission.
+
 ## Updating
 
 ```bash

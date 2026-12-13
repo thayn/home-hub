@@ -27,6 +27,27 @@
   .pbtn .avatar { width: 52px; height: 52px; font-size: 22px; }
   .pbtn span:last-child { font-size: 17px; font-weight: 600; }
 
+  /* add an event */
+  .addbtn { background: #18212B; color: #fff; border-color: #18212B; }
+  .form { display: flex; flex-direction: column; gap: 16px; max-height: 80vh; overflow-y: auto; }
+  .form label.f { display: flex; flex-direction: column; gap: 8px; font-size: 20px; font-weight: 700;
+                  color: #4B5563; }
+  .form input[type="text"], .form input[type="date"], .form input[type="time"] {
+    min-height: 64px; padding: 0 20px; border-radius: 18px; border: 2px solid #E5E7EB;
+    background: #F9FAFB; font: inherit; font-size: 26px; font-weight: 500; color: #18212B; }
+  .form .row { display: flex; gap: 12px; align-items: flex-end; }
+  .form .row > * { flex: 1; }
+  .form .row .mic { flex: none; }
+  .whochips { display: flex; flex-wrap: wrap; gap: 10px; }
+  .whochips button { min-height: 56px; padding: 0 22px; border-radius: 28px; border: 2px solid #E5E7EB;
+                     background: #fff; font: inherit; font-size: 21px; font-weight: 700; color: #18212B; }
+  .whochips button[aria-pressed="true"] { color: #fff; border-color: transparent; }
+  .allday { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 700; }
+  .allday input { width: 32px; height: 32px; accent-color: #18212B; }
+  .goes { font-size: 21px; color: #0F766E; }
+  .goes.bad { color: #B91C1C; }
+  .acts { display: flex; justify-content: flex-end; gap: 12px; }
+
   /* month */
   .dow { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-bottom: 6px; }
   .dow div { text-align: center; font-size: 18px; font-weight: 800; color: #4B5563; letter-spacing: 1px; }
@@ -76,6 +97,7 @@
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
     </a>
     <h1 id="title"></h1>
+    <button class="today-btn addbtn" id="addevent" type="button">＋ Add</button>
     <div class="nav">
       <button class="navbtn" id="prev" type="button" aria-label="Previous">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
@@ -111,6 +133,40 @@
     <div class="line" id="sheet-who"></div>
     <div class="line" id="sheet-where"></div>
     <div style="display:flex;justify-content:flex-end"><button class="btn" id="sheet-close" type="button">Close</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="addsheet" hidden>
+  <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="add-title">
+    <form class="form" id="addform" autocomplete="off">
+      <h3 id="add-title">Add to the calendar</h3>
+      <label class="f">What
+        <span class="row">
+          <input type="text" id="a-title" maxlength="120" required placeholder="e.g. Dentist, Piano recital">
+          <button type="button" class="mic" id="a-mic" aria-label="Say the event name" hidden>
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
+          </button>
+        </span>
+      </label>
+      <div class="f"><span style="font-size:20px;font-weight:700;color:#4B5563">Who</span>
+        <div class="whochips" id="a-who"></div></div>
+      <div class="row">
+        <label class="f">Day <input type="date" id="a-day" required></label>
+        <label class="allday"><input type="checkbox" id="a-allday"> All day</label>
+      </div>
+      <div class="row" id="a-times">
+        <label class="f">Starts <input type="time" id="a-start"></label>
+        <label class="f">Ends <input type="time" id="a-end"></label>
+      </div>
+      <label class="f">Where (optional) <input type="text" id="a-where" maxlength="120"></label>
+      <div class="goes" id="a-goes"></div>
+      <div class="acts">
+        <button class="btn ghost" type="button" id="a-cancel">Cancel</button>
+        <button class="btn" type="submit" id="a-save">Add</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -287,13 +343,111 @@
     const h = await Hub.api('/api/household');
     if (h.ok) household = h.data;
     load();
+    if (q.get('add')) openAdd();            // from Home's "＋ Add"
   })();
   setInterval(load, 5 * 60 * 1000);
-  // Idle for 3 minutes → back to Home.
-  let idle = setTimeout(() => (location.href = '/'), 3 * 60 * 1000);
-  document.addEventListener('pointerdown', () => {
-    clearTimeout(idle); idle = setTimeout(() => (location.href = '/'), 3 * 60 * 1000);
+  // ------------------------------------------------------------ add an event
+  // Titles, names and places are user text: textContent / value only.
+  let who = new Set();                       // empty = whole family
+  const pad = (n) => String(n).padStart(2, '0');
+  const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+  function renderWho() {
+    const box = document.getElementById('a-who'); box.replaceChildren();
+    const opts = [{ id: '', name: 'Everyone', color: FAMILY_COLOR }, ...household.people];
+    for (const p of opts) {
+      const b = el('button', '', p.name); b.type = 'button';
+      const on = p.id ? who.has(p.id) : who.size === 0;
+      b.setAttribute('aria-pressed', String(on));
+      if (on) b.style.background = p.color;
+      b.addEventListener('click', () => {
+        if (!p.id) who.clear(); else if (who.has(p.id)) who.delete(p.id); else who.add(p.id);
+        renderWho(); goesOn();
+      });
+      box.append(b);
+    }
+  }
+
+  let goesSeq = 0;
+  async function goesOn() {                  // where it will go, from the hub's own rules
+    const seq = ++goesSeq;
+    const r = await Hub.api(`/api/calendar/target?people=${[...who].join(',')}`);
+    if (seq !== goesSeq) return;
+    const g = document.getElementById('a-goes');
+    const cal = r.ok && r.data.calendar;
+    g.className = 'goes' + (cal ? '' : ' bad');
+    g.textContent = cal ? `Goes on: ${cal.name}${r.data.tags ? ` (tagged ${r.data.tags})` : ''}`
+                        : (r.data && r.data.error) || 'Can’t check the calendars right now.';
+    document.getElementById('a-save').disabled = !cal;
+  }
+
+  function syncTimes() {
+    const allDay = document.getElementById('a-allday').checked;
+    document.getElementById('a-times').hidden = allDay;
+  }
+  document.getElementById('a-allday').addEventListener('change', syncTimes);
+  document.getElementById('a-start').addEventListener('change', () => {
+    const [h, m] = document.getElementById('a-start').value.split(':').map(Number);
+    if (Number.isNaN(h)) return;
+    const e = new Date(2000, 0, 1, h, m); e.setHours(e.getHours() + 1);
+    document.getElementById('a-end').value = e.getDate() === 1 ? hhmm(e) : '23:59';
   });
+
+  function openAdd() {
+    who = active === 'family' ? new Set() : new Set([active]);
+    const now = new Date(); now.setMinutes(0, 0, 0); now.setHours(now.getHours() + 1);
+    document.getElementById('a-title').value = '';
+    document.getElementById('a-where').value = '';
+    document.getElementById('a-day').value = iso(selected < startOfDay(new Date()) ? new Date() : selected);
+    document.getElementById('a-allday').checked = false;
+    document.getElementById('a-start').value = hhmm(now);
+    const end = new Date(now); end.setHours(end.getHours() + 1);
+    document.getElementById('a-end').value = end.getDate() === now.getDate() ? hhmm(end) : '23:59';
+    syncTimes(); renderWho(); goesOn();
+    document.getElementById('addsheet').hidden = false;
+  }
+  function closeAdd() {
+    if (document.activeElement) document.activeElement.blur();
+    document.getElementById('addsheet').hidden = true;
+  }
+  document.getElementById('addevent').addEventListener('click', openAdd);
+  document.getElementById('a-cancel').addEventListener('click', closeAdd);
+  document.getElementById('addsheet').addEventListener('click', (ev) => { if (ev.target.id === 'addsheet') closeAdd(); });
+  if (Hub.attachVoice) Hub.attachVoice({
+    button: document.getElementById('a-mic'), input: document.getElementById('a-title'),
+    onText: (t) => { document.getElementById('a-title').value = t.replace(/[.?!]+$/, ''); },
+  });
+
+  document.getElementById('addform').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const allDay = document.getElementById('a-allday').checked;
+    const body = {
+      title: document.getElementById('a-title').value.trim(),
+      date: document.getElementById('a-day').value,
+      people: [...who],
+      location: document.getElementById('a-where').value.trim(),
+    };
+    if (!allDay) {
+      body.start = document.getElementById('a-start').value || null;
+      body.end = document.getElementById('a-end').value || null;
+    }
+    const save = document.getElementById('a-save');
+    save.disabled = true; save.textContent = 'Adding…';
+    const r = await Hub.api('/api/calendar/events', { method: 'POST', body });
+    save.disabled = false; save.textContent = 'Add';
+    if (!r.ok) { Hub.toast((r.data && r.data.detail) || 'Couldn’t add it.'); return; }
+    Hub.toast(`Added to ${r.data.calendar}`);
+    closeAdd();
+    selected = startOfDay(new Date(body.date + 'T12:00:00'));
+    setTimeout(load, 1500);                  // give the calendar a moment to sync
+  });
+
+  // Idle for 3 minutes → back to Home (not while adding an event).
+  const goHome = () => { if (document.getElementById('addsheet').hidden) location.href = '/'; else bump(); };
+  let idle = setTimeout(goHome, 3 * 60 * 1000);
+  function bump() { clearTimeout(idle); idle = setTimeout(goHome, 3 * 60 * 1000); }
+  document.addEventListener('pointerdown', bump);
+  document.addEventListener('keydown', bump);
 </script>
 </body>
 </html>
