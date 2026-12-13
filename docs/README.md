@@ -21,6 +21,8 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
        next kid each day it's due) + pool library (post / claim / re-post), pool locked until
        assigned chores are checked off, approvals, points + money ledger,
        rewards; parent pattern lock with 3-min sessions; HTTP API
+   - [x] Chore chart: who has what each day (planned a week ahead). Read-only from Home
+         and kid pages; in the parent area, drag chores between kids/days, mark kids away.
    - [x] Screens: kid view (chores, extras with lock, spending stars on rewards),
          approvals card on Home, parent setup (chores, extras library, rewards,
          balances/pay-outs), 9-dot pattern pad with 3-min session
@@ -35,5 +37,3 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
    - [x] The week's ingredients → Grocery (review, then one tap); assistant can
          plan dinners ("tacos on Tuesday") with Confirm
 9. [ ] Voice: Whisper benchmark on the mini PC, then mic in the UI
-- [x] Chore chart: who has what each day (planned a week ahead). Read-only from Home and
-      kid pages; in the parent area, drag chores between kids/days and mark kids away.
