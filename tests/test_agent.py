@@ -320,3 +320,47 @@ def test_show_recipes_only_when_hub_has_recipes():
     assert "show_recipes" in [t["name"] for t in agent._tools()]
     agent.hub.recipe_search = None
     assert "show_recipes" not in [t["name"] for t in agent._tools()]
+
+
+def _with_events(agent):
+    from home_hub.events import EventWriter
+
+    class HA:
+        def __init__(self):
+            self.created = []
+
+        async def state(self, eid):
+            return {"attributes": {"supported_features": 1}}
+
+        async def create_event(self, data):
+            self.created.append(data)
+
+    ha = HA()
+    w = EventWriter(agent.hub.household, ha, "America/Los_Angeles", today=lambda: NOW.date())
+    agent.hub.event_plan, agent.hub.event_create = w.plan, w.create
+    return ha
+
+
+def test_add_event_proposes_then_adds():
+    agent, client, _, _ = make(
+        resp(use("e1", "add_event", title="Dentist", date="2026-12-10", start_time="15:00",
+                 people=["alex"])),
+        resp(text("Added.")),
+    )
+    ha = _with_events(agent)
+    out = run(agent.ask("dentist for alex thursday at 3", "mom"))
+    assert out["pending"]["summary"].startswith("Add “Dentist” for Alex Thu, Dec 10, 3:00 PM–4:00 PM")
+    assert ha.created == []  # nothing until Confirm
+    done = run(agent.confirm(out["conversation_id"], out["pending"]["id"], True))
+    assert done["reply"].startswith("Added “Dentist”") and ha.created[0]["summary"] == "Dentist #alex"
+    assert "add_event" in [t["name"] for t in client.calls[0]["tools"]]
+
+
+def test_add_event_errors_go_back_to_the_model():
+    agent, client, _, _ = make(
+        resp(use("e1", "add_event", title="Dentist", date="2026-12-01")), resp(text("Sorry.")))
+    _with_events(agent)
+    out = run(agent.ask("dentist last week", "mom"))
+    assert out["pending"] is None
+    r = client.calls[1]["messages"][-1]["content"][0]
+    assert r["is_error"] and "passed" in r["content"]

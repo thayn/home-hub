@@ -36,6 +36,15 @@ class HomeAssistant:
 
     # --- To-do lists (AnyList, Bring!, HA shopping list … all appear as todo.*) ---
 
+    async def state(self, entity_id: str) -> dict:
+        r = await self._client.get(f"/api/states/{entity_id}")
+        r.raise_for_status()
+        return r.json()
+
+    async def create_event(self, data: dict) -> None:
+        """calendar.create_event: summary plus start/end (date or date-time), optional location."""
+        await self._service("calendar", "create_event", data)
+
     async def _service(self, domain: str, service: str, data: dict, *, response: bool = False):
         path = f"/api/services/{domain}/{service}"
         r = await self._client.post(path + ("?return_response" if response else ""), json=data)
