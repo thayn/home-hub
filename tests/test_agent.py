@@ -293,3 +293,30 @@ def test_meal_tools_only_when_hub_has_them():
     assert {"get_meal_plan", "find_saved_recipes", "plan_dinner"} <= set(names)
     agent.hub.meal_days = None
     assert "plan_dinner" not in [t["name"] for t in agent._tools()]
+
+
+def test_show_recipes_opens_the_recipes_page():
+    agent, client, _, _ = make(
+        resp(use("s1", "show_recipes", query="chicken  tikka masala")),  # web is the default
+        resp(text("Here are some chicken tikka recipes.")),
+        resp(text("Anything else?")),
+    )
+    out = run(agent.ask("find me a chicken tikka recipe", "mom"))
+    assert out["open"] == "recipes.html?find=chicken%20tikka%20masala&q=chicken%20tikka%20masala"
+    assert out["reply"] == "Here are some chicken tikka recipes." and out["pending"] is None
+    assert "web results" in client.calls[1]["messages"][-1]["content"][0]["content"]
+    nxt = run(agent.ask("thanks", "mom", out["conversation_id"]))
+    assert nxt["open"] is None  # only the answer that asked for it opens a page
+
+
+def test_show_recipes_saved_search():
+    agent, _, _, _ = make(resp(use("s1", "show_recipes", query="lamb", where="saved")),
+                          resp(text("Opening our lamb recipes.")))
+    assert run(agent.ask("what lamb recipes do we have", "dad"))["open"] == "recipes.html?q=lamb"
+
+
+def test_show_recipes_only_when_hub_has_recipes():
+    agent, _, _, _ = make(resp(text("Hi.")))
+    assert "show_recipes" in [t["name"] for t in agent._tools()]
+    agent.hub.recipe_search = None
+    assert "show_recipes" not in [t["name"] for t in agent._tools()]

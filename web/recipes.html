@@ -18,6 +18,8 @@
   .row button { min-height: 64px; padding: 0 32px; border-radius: 32px; border: 0; background: #18212B;
                 color: #fff; font: inherit; font-size: 22px; font-weight: 700; }
   .row button:disabled { opacity: .5; }
+  .hint { font-size: 20px; color: #6B7280; margin: 12px 0 0; }
+  .hint:empty { display: none; }
   .status { font-size: 22px; color: #4B5563; margin: 14px 0 0; }
   .status:empty { display: none; }
 
@@ -92,36 +94,30 @@
     <h1>Recipes</h1>
   </header>
 
-  <section class="card" id="find-card" hidden>
-    <h2>Find a new recipe</h2>
-    <form class="row" id="findform" autocomplete="off">
-      <input id="findq" enterkeyhint="search" maxlength="500" aria-label="Find a recipe online"
-             placeholder="chocolate chip cookies, or paste a link">
-      <button type="button" class="mic" id="findmic" aria-label="Say what to cook" hidden>
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
-      </button>
-      <button type="submit" id="findbtn">Find</button>
-    </form>
-    <div class="voice-level" id="findlevel" hidden><div></div></div>
-    <p class="status" id="findstatus" role="status"></p>
-    <div class="grid" id="found"></div>
-  </section>
-
   <section class="card">
-    <h2>Our recipes <small id="count"></small></h2>
-    <div class="row">
-      <input id="q" type="search" enterkeyhint="search" aria-label="Search our recipes"
-             placeholder="Search by name or ingredient">
+    <form class="row" id="searchform" autocomplete="off">
+      <input id="q" type="search" enterkeyhint="search" maxlength="500" aria-label="Search recipes"
+             placeholder="Search recipes — e.g. lamb, chicken tikka">
       <button type="button" class="mic" id="qmic" aria-label="Say a recipe or ingredient" hidden>
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
       </button>
-    </div>
+      <button type="submit" id="findbtn">Search</button>
+    </form>
     <div class="voice-level" id="qlevel" hidden><div></div></div>
+    <p class="hint" id="searchhint"></p>
+  </section>
+
+  <section class="card">
+    <h2>Our recipes <small id="count"></small></h2>
     <div class="grid" id="mine"></div>
+  </section>
+
+  <section class="card" id="find-card" hidden>
+    <h2>From the web</h2>
+    <p class="status" id="findstatus" role="status"></p>
+    <div class="grid" id="found"></div>
   </section>
 </main>
 
@@ -156,21 +152,13 @@
   // Recipe text comes from the web: build nodes, textContent only.
   const { el, api, toast } = Hub;
 
-  // Voice: say "chocolate chip cookies" to search the web, or "lamb" to search ours.
-  if (Hub.attachVoice) Hub.attachVoice({
-    button: document.getElementById('findmic'), level: document.getElementById('findlevel'),
-    input: document.getElementById('findq'),
-    onText: (t) => {
-      document.getElementById('findq').value = t.replace(/[.?!]+$/, '');
-      document.getElementById('findform').requestSubmit();
-    },
-  });
+  // Voice: say "chocolate chip cookies": our matches show first, then the web's.
   if (Hub.attachVoice) Hub.attachVoice({
     button: document.getElementById('qmic'), level: document.getElementById('qlevel'),
     input: document.getElementById('q'),
     onText: (t) => {
       document.getElementById('q').value = t.replace(/[.?!]+$/, '');
-      loadMine();
+      document.getElementById('searchform').requestSubmit();
     },
   });
   let open = null;            // recipe shown in the sheet
@@ -201,26 +189,41 @@
     return b;
   }
 
+  // Two tiers: typing filters our saved recipes instantly (free, on the hub); Search,
+  // the mic, or arriving from the Ask box also looks online, and those results come
+  // underneath. Web results we've already saved aren't repeated.
+  const isLink = (t) => /^https?:\/\//i.test(t);
+  let canFind = false;
+
   // ------------------------------------------------------------ our recipes
   let qTimer = null;
   async function loadMine() {
-    const q = document.getElementById('q').value.trim();
+    const typed = document.getElementById('q').value.trim();
+    const q = isLink(typed) ? '' : typed;
     const r = await api(`/api/recipes?q=${encodeURIComponent(q)}`);
     if (!r.ok) return;
-    document.getElementById('find-card').hidden = !r.data.can_find;
+    canFind = r.data.can_find;
+    document.getElementById('findbtn').hidden = !canFind;
+    document.getElementById('searchhint').textContent = canFind
+      ? 'Our recipes show as you type. Search (or the mic) also looks online — paste a link to save one page.'
+      : '';
     const box = document.getElementById('mine');
     box.replaceChildren();
     const list = r.data.recipes;
     document.getElementById('count').textContent = q ? `${list.length} found` : `${list.length} saved`;
     if (!list.length) {
       document.getElementById('mine').append(el('div', 'empty',
-        q ? 'Nothing matches that.' : 'No recipes yet — find one above.'));
+        q ? 'Nothing saved matches that.' : 'No recipes yet — search above to find some.'));
       return;
     }
     for (const x of list) box.append(tile(x, { onOpen: () => showSaved(x.id) }));
   }
   document.getElementById('q').addEventListener('input', () => {
     clearTimeout(qTimer); qTimer = setTimeout(loadMine, 250);
+    if (!document.getElementById('q').value.trim()) {   // cleared: drop old web results
+      document.getElementById('find-card').hidden = true;
+      document.getElementById('found').replaceChildren();
+    }
   });
 
   async function showSaved(id) {
@@ -252,27 +255,37 @@
     return true;
   }
 
-  document.getElementById('findform').addEventListener('submit', async (ev) => {
+  document.getElementById('searchform').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const input = document.getElementById('findq');
+    const input = document.getElementById('q');
     const query = input.value.trim();
     if (!query) return;
     input.blur();
+    clearTimeout(qTimer);
+    await loadMine();                       // tier 1: ours, right away
+    if (canFind) searchWeb(query);          // tier 2: the web, underneath
+  });
+
+  async function searchWeb(query) {
     const btn = document.getElementById('findbtn');
+    const card = document.getElementById('find-card');
     const status = document.getElementById('findstatus');
     const found = document.getElementById('found');
+    card.hidden = false;
     btn.disabled = true; found.replaceChildren();
-    status.textContent = /^https?:\/\//i.test(query) ? 'Reading that page…' : 'Searching recipe sites…';
+    status.textContent = isLink(query) ? 'Reading that page…' : 'Searching recipe sites…';
     const r = await api('/api/recipes/find', { method: 'POST', body: { query } });
     btn.disabled = false;
     if (!r.ok) { status.textContent = (r.data && r.data.detail) || 'Couldn’t search right now.'; return; }
-    const results = r.data.results;
-    status.textContent = results.length ? '' : 'No recipes found. Try different words?';
+    const results = isLink(query) ? r.data.results : r.data.results.filter((p) => !p.saved);
+    status.textContent = results.length ? ''
+      : r.data.results.length ? 'Those are all saved already — see above.'
+      : 'No recipes found online. Try different words?';
     for (const p of results) {
       const sb = saveButton(p);
       found.append(tile(p, { saveBtn: sb, onOpen: () => show(p, { preview: p, button: sb }) }));
     }
-  });
+  }
 
   // ---------------------------------------------------------------- sheet
   function show(r, { saved = false, preview = null, button = null } = {}) {
@@ -360,8 +373,12 @@
     wrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
-  loadMine();
-  const want = Number(new URLSearchParams(location.search).get('open'));
+  // Arriving from the Ask box: ?q=… searches ours; ?find=… also searches the web (below).
+  const params = new URLSearchParams(location.search);
+  const arrive = params.get('find') || params.get('q') || '';
+  document.getElementById('q').value = arrive;
+  loadMine().then(() => { if (params.get('find') && canFind) searchWeb(params.get('find')); });
+  const want = Number(params.get('open'));
   if (want) groceryReady.then(() => showSaved(want));  // so ingredients are tappable
 </script>
 </body>

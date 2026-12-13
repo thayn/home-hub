@@ -40,6 +40,10 @@ from datetime import date, datetime, timedelta
 MAX_OPEN_POOL_CLAIMS = 1  # a kid finishes a claimed extra before claiming another
 POST_POOL_ON_CREATE = True  # a newly added pool chore is posted (claimable) straight away
 REJECT_REOPENS = True  # a rejected chore goes back to open for a redo
+# How a kid's list is ordered: one-time jobs first (they're the unusual ones), then
+# rotating (shared) chores, then the everyday chores everyone has, then claimed extras.
+CHORE_ORDER = ("CASE WHEN c.assignment = 'pool' THEN 3 WHEN c.frequency = 'one_time' THEN 0"
+               " WHEN c.assignment = 'shared' THEN 1 ELSE 2 END")
 EXTRAS_NEED_APPROVAL = True  # extras unlock once today's chores are approved, not just checked off
 
 SCHEMA = """
@@ -462,7 +466,7 @@ class ChoreEngine:
             "SELECT a.id, a.day, a.person, a.status, a.claimed_at, a.done_at, c.id AS chore_id,"
             " c.name, c.assignment AS mode, c.pay_type, c.amount, c.frequency"
             f" FROM assignments a JOIN chores c ON c.id = a.chore_id WHERE {where}"
-            " ORDER BY c.assignment = 'pool', c.name",
+            f" ORDER BY {CHORE_ORDER}, c.name",
             args,
         ).fetchall()
         return [dict(r) for r in rows]

@@ -646,6 +646,12 @@
     const dup = r.data.pending && r.data.reply === r.data.pending.summary;
     if (r.data.reply && !dup) bubble('bot', r.data.reply);
     if (r.data.pending) proposal(r.data.pending);
+    // The assistant asked to show a page (e.g. recipe search results): go there after a beat,
+    // so the answer can be read first. Kids' views don't open recipes.
+    const kidView = Boolean(byId(active) && byId(active).role === 'child');
+    if (r.data.open && /^recipes\.html\?(find|q)=/.test(r.data.open) && !kidView) {
+      setTimeout(() => { location.href = r.data.open; }, 1200);
+    }
     idle();
   });
 
