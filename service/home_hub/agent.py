@@ -124,8 +124,9 @@ MEAL_READ_TOOLS: list[dict] = [
     },
     {
         "name": "find_saved_recipes",
-        "description": "Search the family's saved recipes by name or ingredient (empty query = "
-                       "most recent). Returns id, title and total time.",
+        "description": "Look up the family's saved recipes by name or ingredient (empty query "
+                       "= most recent) to get a recipe's id, e.g. for plan_dinner. To show "
+                       "recipes to the person, use show_recipes instead.",
         "input_schema": {
             "type": "object",
             "properties": {"query": {"type": "string"}},
@@ -137,19 +138,19 @@ MEAL_READ_TOOLS: list[dict] = [
 SCREEN_TOOLS: list[dict] = [
     {
         "name": "show_recipes",
-        "description": "Open the Recipes page with a search running, when someone wants to "
-                       "find, browse or look up recipes or ideas for what to cook. "
-                       "where='saved' searches the family's saved recipes by name or ingredient "
-                       "(e.g. 'lamb'); where='web' finds new recipes online (e.g. 'chicken tikka "
-                       "masala'). Use saved when they say 'our'/'we have', web for new ideas. "
-                       "Then reply in one short sentence.",
+        "description": "Show recipe search results on the screen. Use this whenever someone "
+                       "wants to find, search for, browse or look up recipes or ideas for what to "
+                       "cook. It searches the web for new recipes AND shows matching saved ones, "
+                       "on the Recipes page. Use where='saved' only when they explicitly ask "
+                       "about recipes the family already has ('what lamb recipes do we have'). "
+                       "Then reply in one short sentence; don't list recipes yourself.",
         "input_schema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "What to search for, a few words."},
-                "where": {"type": "string", "enum": ["saved", "web"]},
+                "where": {"type": "string", "enum": ["web", "saved"], "default": "web"},
             },
-            "required": ["query", "where"],
+            "required": ["query"],
         },
     },
 ]
@@ -414,10 +415,12 @@ class Agent:
         query = " ".join(str(args.get("query", "")).split())[:100]
         if not query:
             raise AgentError("Say what to search for.")
-        where = "web" if args.get("where") == "web" else "saved"
-        c.open = f"recipes.html?{'find' if where == 'web' else 'q'}={quote(query)}"
-        return (f"The screen is opening the Recipes page, searching "
-                f"{'online' if where == 'web' else 'our saved recipes'} for {query!r}.")
+        if args.get("where") == "saved":
+            c.open = f"recipes.html?q={quote(query)}"
+            return f"The screen is opening our saved recipes matching {query!r}."
+        c.open = f"recipes.html?find={quote(query)}&q={quote(query)}"  # web + saved matches
+        return (f"The screen is opening the Recipes page: web results for {query!r}, plus any "
+                f"saved recipes that match.")
 
     async def _loop(self, c: Conversation) -> dict:
         for _ in range(MAX_STEPS):

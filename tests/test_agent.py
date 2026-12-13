@@ -297,14 +297,14 @@ def test_meal_tools_only_when_hub_has_them():
 
 def test_show_recipes_opens_the_recipes_page():
     agent, client, _, _ = make(
-        resp(use("s1", "show_recipes", query="chicken  tikka masala", where="web")),
+        resp(use("s1", "show_recipes", query="chicken  tikka masala")),  # web is the default
         resp(text("Here are some chicken tikka recipes.")),
         resp(text("Anything else?")),
     )
     out = run(agent.ask("find me a chicken tikka recipe", "mom"))
-    assert out["open"] == "recipes.html?find=chicken%20tikka%20masala"
+    assert out["open"] == "recipes.html?find=chicken%20tikka%20masala&q=chicken%20tikka%20masala"
     assert out["reply"] == "Here are some chicken tikka recipes." and out["pending"] is None
-    assert "opening the Recipes page" in client.calls[1]["messages"][-1]["content"][0]["content"]
+    assert "web results" in client.calls[1]["messages"][-1]["content"][0]["content"]
     nxt = run(agent.ask("thanks", "mom", out["conversation_id"]))
     assert nxt["open"] is None  # only the answer that asked for it opens a page
 
