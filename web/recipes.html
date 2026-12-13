@@ -226,10 +226,40 @@
     }
   });
 
-  async function showSaved(id) {
+  // ---- Cooking: an open saved recipe means someone is cooking from it. Remember it (and
+  // the scroll position) so that when the screen wakes and the kiosk goes back to Home,
+  // Home brings it straight back; Close clears it. Also ask the screen to stay awake.
+  const COOK_KEY = 'hub.cooking';
+  const store = {
+    get() { try { return JSON.parse(localStorage.getItem(COOK_KEY)); } catch (e) { return null; } },
+    set(v) { try { localStorage.setItem(COOK_KEY, JSON.stringify(v)); } catch (e) { /* fine */ } },
+    clear() { try { localStorage.removeItem(COOK_KEY); } catch (e) { /* fine */ } },
+  };
+  let wake = null;
+  async function stayAwake(on) {
+    try {
+      if (on && !wake && navigator.wakeLock) wake = await navigator.wakeLock.request('screen');
+      if (!on && wake) { await wake.release(); wake = null; }
+    } catch (e) { wake = null; /* not allowed here: the hub's return-to-recipe still works */ }
+  }
+  document.addEventListener('visibilitychange', () => {   // the lock drops when hidden; re-take it
+    if (document.visibilityState === 'visible' && open && open.saved) { wake = null; stayAwake(true); }
+  });
+  let scrollTimer = null;
+  document.querySelector('.sheet-box').addEventListener('scroll', (ev) => {
+    if (!open || !open.saved) return;
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => store.set({ id: open.r.id, at: Date.now(), y: ev.target.scrollTop }), 300);
+  });
+
+  async function showSaved(id, y = 0) {
     await groceryReady;
     const r = await api(`/api/recipes/${id}`);
-    if (r.ok) show(r.data, { saved: true });
+    if (!r.ok) { store.clear(); return; }      // deleted since: forget it
+    show(r.data, { saved: true });
+    store.set({ id, at: Date.now(), y });
+    stayAwake(true);
+    if (y) requestAnimationFrame(() => { document.querySelector('.sheet-box').scrollTop = y; });
   }
 
   // ------------------------------------------------------------- find new
@@ -318,7 +348,10 @@
     document.getElementById('sheet').hidden = false;
     document.querySelector('.sheet-box').scrollTop = 0;
   }
-  function closeSheet() { document.getElementById('sheet').hidden = true; open = null; }
+  function closeSheet() {
+    document.getElementById('sheet').hidden = true; open = null;
+    store.clear(); stayAwake(false);             // done cooking
+  }
 
   document.getElementById('r-close').addEventListener('click', closeSheet);
   document.getElementById('sheet').addEventListener('click', (ev) => { if (ev.target.id === 'sheet') closeSheet(); });
@@ -379,7 +412,9 @@
   document.getElementById('q').value = arrive;
   loadMine().then(() => { if (params.get('find') && canFind) searchWeb(params.get('find')); });
   const want = Number(params.get('open'));
-  if (want) groceryReady.then(() => showSaved(want));  // so ingredients are tappable
+  const cooking = store.get();
+  const y = cooking && cooking.id === want ? cooking.y || 0 : 0;
+  if (want) groceryReady.then(() => showSaved(want, y));  // so ingredients are tappable
 </script>
 </body>
 </html>

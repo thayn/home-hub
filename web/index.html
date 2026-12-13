@@ -206,6 +206,22 @@
     <span>Recipes<small id="reccount"></small></span><span class="go">Open →</span>
   </a>
 </main>
+<script>
+  // Back to the recipe being cooked: if a recipe was left open (not closed) in the last
+  // few hours, the screen was just asleep — go straight back to it. Runs before anything
+  // else on Home so there's no flash of the home screen.
+  (function () {
+    const COOK_HOURS = 3;
+    try {
+      const c = JSON.parse(localStorage.getItem('hub.cooking'));
+      if (c && c.id && Date.now() - c.at < COOK_HOURS * 3600 * 1000) {
+        location.replace(`recipes.html?open=${encodeURIComponent(c.id)}`);
+      } else if (c) {
+        localStorage.removeItem('hub.cooking');
+      }
+    } catch (e) { /* storage off: just show Home */ }
+  })();
+</script>
 <script src="common.js"></script>
 <div class="offline" id="offline">Can’t reach the hub service — retrying</div>
 
