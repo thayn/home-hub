@@ -17,7 +17,7 @@ from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from .chores import ChoreEngine, ChoreError
@@ -27,7 +27,7 @@ router = APIRouter(prefix="/api/chores", tags=["chores"])
 
 def _engine(request: Request) -> ChoreEngine:
     eng: ChoreEngine = request.app.state.chores
-    eng.refresh(eng.today())  # lazy: closes past days, plans today + tomorrow
+    eng.refresh(eng.today())  # lazy: closes past days, plans the week ahead
     return eng
 
 
@@ -69,6 +69,11 @@ class NewReward(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     cost: int = Field(gt=0, le=100_000)
     available_to: list[str]
+
+
+class Move(BaseModel):
+    person: str
+    day: date
 
 
 class Payout(BaseModel):
@@ -113,6 +118,26 @@ async def undo(assignment_id: int, body: Actor, request: Request) -> dict:
 async def claim(assignment_id: int, body: Actor, request: Request) -> dict:
     eng = _engine(request)
     _run(eng.claim, assignment_id, _person(request, body.person), eng.today())
+    return {"ok": True}
+
+
+# ------------------------------------------------------------- week chart
+
+
+@router.get("/week")
+async def week(request: Request, start: date | None = None,
+               days: int = Query(default=7, ge=1, le=14)) -> dict:
+    """Who has what each day (read-only; anyone can look)."""
+    eng = _engine(request)
+    return eng.week(start or eng.today(), days)
+
+
+@router.post("/assignments/{assignment_id}/move")
+async def move(assignment_id: int, body: Move, request: Request,
+               token: str | None = Session) -> dict:
+    eng = _engine(request)
+    _parent(request, token)
+    _run(eng.move, assignment_id, _person(request, body.person), body.day)
     return {"ok": True}
 
 

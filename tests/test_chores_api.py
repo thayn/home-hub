@@ -97,3 +97,24 @@ def test_auth_routes(monkeypatch):
         assert c.put("/api/auth/pattern", json={"pattern": [2, 4, 6, 7]}, headers=dad).status_code == 200
         assert c.get("/api/auth/session", headers=dad).json() == {"person": None}  # change ends sessions
         assert c.post("/api/auth/unlock", json={"person": "alex", "pattern": Z}).status_code == 401
+
+
+def test_week_is_open_but_moving_needs_a_parent(monkeypatch):
+    with make_client(monkeypatch) as c:
+        dad = unlock(c)
+        assert c.post("/api/chores", headers=dad, json={
+            "name": "Trash", "frequency": "recurring", "assignment": "fixed", "person": "alex",
+            "weekdays": "0123456", "amount": 2}).status_code == 201
+        w = c.get("/api/chores/week").json()
+        assert len(w["days"]) == 7 and w["kids"] == ["alex", "sam"]
+        today = w["days"][0]
+        aid = today["kids"]["alex"]["chores"][0]["id"]
+        tomorrow = w["days"][1]["date"]
+        body = {"person": "sam", "day": tomorrow}
+        assert c.post(f"/api/chores/assignments/{aid}/move", json=body).status_code == 401
+        assert c.post(f"/api/chores/assignments/{aid}/move", json=body, headers=dad).status_code == 200
+        w = c.get("/api/chores/week").json()
+        assert [x["name"] for x in w["days"][1]["kids"]["sam"]["chores"]] == ["Trash"]
+        bad = c.post(f"/api/chores/assignments/{aid}/move", json={"person": "dad", "day": tomorrow},
+                     headers=dad)
+        assert bad.status_code == 409
