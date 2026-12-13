@@ -360,8 +360,17 @@
     wrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
-  loadMine();
-  const want = Number(new URLSearchParams(location.search).get('open'));
+  // Arriving from the Ask box: ?find=… runs a web search, ?q=… searches our recipes.
+  const params = new URLSearchParams(location.search);
+  if (params.get('q')) document.getElementById('q').value = params.get('q');
+  loadMine().then(() => {
+    const find = params.get('find');
+    if (find && !document.getElementById('find-card').hidden) {
+      document.getElementById('findq').value = find;
+      document.getElementById('findform').requestSubmit();
+    }
+  });
+  const want = Number(params.get('open'));
   if (want) groceryReady.then(() => showSaved(want));  // so ingredients are tappable
 </script>
 </body>

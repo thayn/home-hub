@@ -555,3 +555,24 @@ def test_past_history_of_removed_chore_kept(eng):
     statuses = [r[0] for r in eng.db.execute(
         "SELECT status FROM assignments WHERE chore_id = ? AND day = ?", (cid, MON.isoformat()))]
     assert statuses == ["expired"]
+
+
+def test_kid_list_order_one_time_then_rotating_then_everyday_then_extras(eng):
+    eng.add_chore("Brush teeth", frequency="recurring", assignment="fixed", members=["alex"],
+                  weekdays=EVERY_DAY, amount=1)
+    eng.add_chore("Dishes", frequency="recurring", assignment="shared", members=["alex", "sam"],
+                  weekdays=EVERY_DAY, amount=3)
+    eng.add_chore("Make bed", frequency="recurring", assignment="fixed", members=["alex"],
+                  weekdays=EVERY_DAY, amount=1)
+    eng.add_chore("Rake leaves", frequency="one_time", assignment="fixed", person="alex",
+                  due_date=MON, amount=5)
+    eng.add_chore("Wash car", frequency="on_demand", assignment="pool", amount=300, pay_type="money")
+    eng.plan_day(MON)
+    alex = eng.kid_day("alex", MON)["chores"]  # Dishes' first turn: alex (household order)
+    for c in alex:  # extras unlock only once today's chores are approved
+        eng.mark_done(c["id"], "alex", MON)
+        eng.approve(c["id"], "dad")
+    car = next(c for c in eng.kid_day("alex", MON)["pool"] if c["name"] == "Wash car")
+    eng.claim(car["id"], "alex", MON)
+    names = [c["name"] for c in eng.kid_day("alex", MON)["chores"]]
+    assert names == ["Rake leaves", "Dishes", "Brush teeth", "Make bed", "Wash car"]

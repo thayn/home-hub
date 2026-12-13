@@ -26,6 +26,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 MODEL = "claude-sonnet-5-5"
 MAX_STEPS = 6  # model calls per user message
@@ -132,6 +133,27 @@ MEAL_READ_TOOLS: list[dict] = [
     },
 ]
 
+# Opens a page on the screen (no data changes, so no confirmation needed).
+SCREEN_TOOLS: list[dict] = [
+    {
+        "name": "show_recipes",
+        "description": "Open the Recipes page with a search running, when someone wants to "
+                       "find, browse or look up recipes or ideas for what to cook. "
+                       "where='saved' searches the family's saved recipes by name or ingredient "
+                       "(e.g. 'lamb'); where='web' finds new recipes online (e.g. 'chicken tikka "
+                       "masala'). Use saved when they say 'our'/'we have', web for new ideas. "
+                       "Then reply in one short sentence.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "What to search for, a few words."},
+                "where": {"type": "string", "enum": ["saved", "web"]},
+            },
+            "required": ["query", "where"],
+        },
+    },
+]
+
 MEAL_WRITE_TOOLS: list[dict] = [
     {
         "name": "plan_dinner",
@@ -206,6 +228,7 @@ class Conversation:
     pending: Pending | None = None
     pending_results: list[dict] = field(default_factory=list)  # read results from the proposal turn
     touched: float = field(default_factory=time.monotonic)
+    open: str | None = None  # a page the screen should show after this answer
 
 
 def log_usage(db: sqlite3.Connection, model: str, usage: Any, at: datetime) -> None:
@@ -366,6 +389,7 @@ class Agent:
 
     def _tools(self) -> list[dict]:
         meals = MEAL_READ_TOOLS + MEAL_WRITE_TOOLS if self.hub.meal_days else []
+        meals += SCREEN_TOOLS if self.hub.recipe_search else []
         tools = [dict(t) for t in READ_TOOLS + WRITE_TOOLS + meals]
         tools[-1]["cache_control"] = {"type": "ephemeral"}  # cache the whole tool block
         return tools
@@ -379,7 +403,21 @@ class Agent:
         if c.pending:  # asking something new drops an unanswered proposal
             self._close_pending(c, "The person moved on without confirming; nothing was changed.")
         c.messages.append({"role": "user", "content": message.strip()[:2000]})
+        c.open = None
         return await self._loop(c)
+
+    @staticmethod
+    def _out(c: Conversation, reply: str, pending: dict | None) -> dict:
+        return {"conversation_id": c.id, "reply": reply, "pending": pending, "open": c.open}
+
+    def _show_recipes(self, c: Conversation, args: dict) -> str:
+        query = " ".join(str(args.get("query", "")).split())[:100]
+        if not query:
+            raise AgentError("Say what to search for.")
+        where = "web" if args.get("where") == "web" else "saved"
+        c.open = f"recipes.html?{'find' if where == 'web' else 'q'}={quote(query)}"
+        return (f"The screen is opening the Recipes page, searching "
+                f"{'online' if where == 'web' else 'our saved recipes'} for {query!r}.")
 
     async def _loop(self, c: Conversation) -> dict:
         for _ in range(MAX_STEPS):
@@ -394,7 +432,7 @@ class Agent:
             uses = [b for b in content if b["type"] == "tool_use"]
             if not uses:
                 self._trim(c)
-                return {"conversation_id": c.id, "reply": text, "pending": None}
+                return self._out(c, text, None)
 
             results = []
             proposal = None
@@ -405,6 +443,11 @@ class Agent:
                         summary = await self._propose(u["name"], args)
                         proposal = Pending(secrets.token_urlsafe(8), u["id"], u["name"], args, summary)
                         continue  # its tool_result is added once the person decides
+                    except AgentError as exc:
+                        results.append(self._result(u["id"], str(exc), error=True))
+                elif u["name"] == "show_recipes" and self.hub.recipe_search:
+                    try:
+                        results.append(self._result(u["id"], self._show_recipes(c, dict(u["input"]))))
                     except AgentError as exc:
                         results.append(self._result(u["id"], str(exc), error=True))
                 elif u["name"] in WRITE_NAMES:
@@ -420,13 +463,13 @@ class Agent:
             if proposal:
                 c.pending = proposal
                 c.pending_results = results
-                return {"conversation_id": c.id, "reply": text or proposal.summary,
-                        "pending": {"id": proposal.id, "summary": proposal.summary}}
+                return self._out(c, text or proposal.summary,
+                                 {"id": proposal.id, "summary": proposal.summary})
             c.messages.append({"role": "user", "content": results})
         reply = "Sorry, that took too many steps. Try asking a simpler way?"
         c.messages.append({"role": "assistant", "content": [{"type": "text", "text": reply}]})
         self._trim(c)
-        return {"conversation_id": c.id, "reply": reply, "pending": None}
+        return self._out(c, reply, None)
 
     @staticmethod
     def _result(tool_use_id: str, content: str, error: bool = False) -> dict:
