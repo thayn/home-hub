@@ -576,3 +576,86 @@ def test_kid_list_order_one_time_then_rotating_then_everyday_then_extras(eng):
     eng.claim(car["id"], "alex", MON)
     names = [c["name"] for c in eng.kid_day("alex", MON)["chores"]]
     assert names == ["Rake leaves", "Dishes", "Brush teeth", "Make bed", "Wash car"]
+
+
+# ---------------------------------------------------------------- week chart
+
+
+def week_names(e, start=MON, days=7):
+    w = e.week(start, days)
+    return {d["date"]: {k: [c["name"] for c in v["chores"]] for k, v in d["kids"].items()}
+            for d in w["days"]}
+
+
+def test_refresh_plans_a_week_ahead_and_week_shows_it(eng):
+    eng.add_chore("Dishes", frequency="recurring", assignment="shared", members=list(KIDS),
+                  weekdays=EVERY_DAY, amount=3)
+    eng.add_chore("Bed", frequency="recurring", assignment="fixed", members=["alex"],
+                  weekdays="01234", amount=1)  # weekdays only
+    eng.refresh(MON)
+    planned = {r["day"] for r in eng.db.execute("SELECT day FROM planned_days")}
+    assert {(MON + timedelta(i)).isoformat() for i in range(7)} <= planned
+    grid = week_names(eng)
+    dishes = [next(k for k, v in grid[(MON + timedelta(i)).isoformat()].items() if "Dishes" in v)
+              for i in range(7)]
+    assert dishes == ["alex", "sam", "jo", "alex", "sam", "jo", "alex"]  # rotation, in order
+    assert "Bed" in grid[MON.isoformat()]["alex"] and "Bed" not in grid[(MON + timedelta(5)).isoformat()]["alex"]
+
+
+def test_week_beyond_planning_window_is_marked_unplanned(eng):
+    w = eng.week(MON + timedelta(10), 7)
+    assert [d["planned"] for d in w["days"]] == [True] * 4 + [False] * 3
+
+
+def test_move_to_another_kid_and_day(eng):
+    eng.add_chore("Trash", frequency="recurring", assignment="fixed", members=["alex"],
+                  weekdays=EVERY_DAY, amount=2)
+    eng.refresh(MON)
+    tue = (MON + timedelta(1)).isoformat()
+    aid = eng.db.execute("SELECT id FROM assignments WHERE person='alex' AND day=?", (tue,)).fetchone()["id"]
+    eng.move(aid, "sam", MON + timedelta(2))
+    grid = week_names(eng)
+    assert grid[tue]["alex"] == [] and grid[(MON + timedelta(2)).isoformat()]["sam"] == ["Trash"]
+    # alex already has Trash on Wednesday: moving another copy there is refused
+    wed_alex = eng.db.execute("SELECT id FROM assignments WHERE person='alex' AND day=?",
+                              ((MON + timedelta(3)).isoformat(),)).fetchone()["id"]
+    with pytest.raises(ChoreError, match="already"):
+        eng.move(wed_alex, "sam", MON + timedelta(2))
+
+
+@pytest.mark.parametrize(("setup", "msg"), [
+    ("done", "already done"), ("past", "today and later"), ("far", "too far"), ("parent", "kids"),
+])
+def test_move_refusals(eng, setup, msg):
+    eng.add_chore("Trash", frequency="recurring", assignment="fixed", members=["alex"],
+                  weekdays=EVERY_DAY, amount=2)
+    eng.refresh(MON)
+    aid = eng.db.execute("SELECT id FROM assignments WHERE person='alex' AND day=?",
+                         (MON.isoformat(),)).fetchone()["id"]
+    target, day = "sam", MON + timedelta(1)
+    if setup == "done":
+        eng.mark_done(aid, "alex", MON)
+    elif setup == "past":
+        day = MON - timedelta(1)
+    elif setup == "far":
+        day = MON + timedelta(30)
+    else:
+        target = "dad"
+    with pytest.raises(ChoreError, match=msg):
+        eng.move(aid, target, day)
+
+
+def test_away_on_a_planned_day_hands_off_and_back_restores(eng):
+    eng.add_chore("Dishes", frequency="recurring", assignment="shared", members=list(KIDS),
+                  weekdays=EVERY_DAY, amount=3)
+    eng.add_chore("Bed", frequency="recurring", assignment="fixed", members=["alex", "sam"],
+                  weekdays=EVERY_DAY, amount=1)
+    eng.refresh(MON)
+    thu = MON + timedelta(3)  # alex has Dishes on Thursday (see rotation above)
+    assert week_names(eng)[thu.isoformat()]["alex"] == ["Dishes", "Bed"]
+    eng.set_away("alex", thu)
+    day = week_names(eng)[thu.isoformat()]
+    assert day["alex"] == [] and "Dishes" in day["sam"]  # next in line after alex
+    assert eng.week(MON)["days"][3]["kids"]["alex"]["away"] is True
+    eng.set_away("alex", thu, away=False)
+    assert week_names(eng)[thu.isoformat()]["alex"] == ["Bed"]  # everyday chores come back

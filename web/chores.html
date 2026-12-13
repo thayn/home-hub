@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080, user-scalable=no">
+<title>Chore chart</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  main { gap: 20px; }
+  header { display: flex; align-items: center; gap: 20px; }
+  header h1 { flex: 1; margin: 0; font-size: 44px; font-weight: 800; letter-spacing: -.5px; }
+  .nav { display: flex; align-items: center; gap: 12px; }
+  .navbtn { width: 64px; height: 64px; border-radius: 50%; border: 2px solid #E5E7EB; background: #fff;
+            display: flex; align-items: center; justify-content: center; color: #18212B; }
+  .today-btn { min-height: 64px; padding: 0 26px; border-radius: 32px; border: 2px solid #E5E7EB;
+               background: #fff; font-size: 22px; font-weight: 700; color: #18212B; }
+  .sub { display: flex; justify-content: space-between; align-items: center; font-size: 22px; color: #4B5563; }
+  .mode { font-weight: 800; color: #0F766E; }
+  .legend { display: flex; gap: 16px; font-size: 18px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; border: 1px solid #D1D5DB; }
+
+  .grid { display: grid; gap: 0; background: #fff; border-radius: 28px; overflow: hidden;
+          box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+  .hrow, .drow { display: grid; grid-template-columns: 120px repeat(var(--kids), minmax(0, 1fr)); }
+  .hrow { background: #F9FAFB; border-bottom: 1px solid #E5E7EB; }
+  .hcell { padding: 14px 10px; display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 800; }
+  .hcell .avatar { width: 40px; height: 40px; font-size: 18px; }
+  .drow { border-bottom: 1px solid #E5E7EB; min-height: 112px; }
+  .drow:last-child { border-bottom: 0; }
+  .drow.past { opacity: .55; }
+  .drow.today { background: #F0FDFA; }
+  .dcell { padding: 12px 10px; border-right: 1px solid #F3F4F6; }
+  .dcell .dow { font-size: 18px; font-weight: 800; letter-spacing: 1px; color: #4B5563; }
+  .dcell .num { font-size: 34px; font-weight: 800; line-height: 1.1; }
+  .today .dcell .dow, .today .dcell .num { color: #0F766E; }
+  .cell { padding: 10px 8px; border-right: 1px solid #F3F4F6; display: flex; flex-direction: column;
+          gap: 6px; min-width: 0; }
+  .cell:last-child { border-right: 0; }
+  .cell.away { background: repeating-linear-gradient(135deg, #F9FAFB, #F9FAFB 10px, #F3F4F6 10px, #F3F4F6 20px); }
+  .cell.drop { outline: 3px dashed #0F766E; outline-offset: -4px; background: #ECFDF5; }
+  .awaynote { font-size: 17px; font-weight: 700; color: #6B7280; }
+  .unplanned { grid-column: 2 / -1; padding: 12px; font-size: 19px; color: #9CA3AF; align-self: center; }
+
+  .chip { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 12px;
+          font-size: 18px; font-weight: 700; line-height: 1.2; color: #18212B; border: 2px solid transparent;
+          touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; }
+  .chip .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .chip.once { background: #FEF3C7; }
+  .chip.rot { background: #CCFBF1; }
+  .chip.daily { background: #F3F4F6; }
+  .chip.extra { background: #E0E7FF; }
+  .chip.done .n { text-decoration: line-through; color: #4B5563; }
+  .chip .st { flex: none; font-size: 16px; }
+  .edit .chip.movable { cursor: grab; border-color: rgba(24,33,43,.12); }
+  .chip.picked { border-color: #18212B; box-shadow: 0 0 0 3px rgba(24,33,43,.15); }
+  .ghost { position: fixed; z-index: 50; pointer-events: none; opacity: .9; transform: translate(-50%, -50%) rotate(-2deg);
+           box-shadow: 0 10px 24px rgba(0,0,0,.18); }
+  .awaybtn { align-self: flex-start; margin-top: auto; min-height: 36px; padding: 0 12px; border-radius: 18px;
+             border: 2px solid #E5E7EB; background: #fff; font: inherit; font-size: 15px; font-weight: 700;
+             color: #4B5563; }
+  .awaybtn.on { background: #18212B; color: #fff; border-color: #18212B; }
+  .hint { font-size: 20px; color: #4B5563; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="back" id="back" href="/" aria-label="Back">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <h1>Chore chart</h1>
+    <div class="nav">
+      <button class="navbtn" id="prev" type="button" aria-label="Previous week">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <button class="today-btn" id="thisweek" type="button">Today</button>
+      <button class="navbtn" id="next" type="button" aria-label="Next week">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="sub">
+    <span id="range"></span>
+    <span class="legend">
+      <span><i style="background:#FEF3C7"></i>One-time</span>
+      <span><i style="background:#CCFBF1"></i>Rotating</span>
+      <span><i style="background:#F3F4F6"></i>Everyday</span>
+      <span><i style="background:#E0E7FF"></i>Extra</span>
+    </span>
+  </div>
+  <p class="hint" id="hint" hidden></p>
+
+  <div class="grid" id="grid"></div>
+</main>
+
+<script src="common.js"></script>
+<script>
+  // Who has what, day by day. Read-only for everyone; with ?edit=1 (from the parent
+  // area, after the pattern) chips can be dragged to another kid or day — or tapped,
+  // then a cell tapped — and kids can be marked away. Chore names are user text:
+  // textContent only.
+  const { el, api, toast } = Hub;
+  const params = new URLSearchParams(location.search);
+  let edit = params.get('edit') === '1';
+  let household = { people: [] };
+  let start = null;          // first day shown (today, unless paging)
+  let week = null;
+  let picked = null;         // tap-to-move: the chip waiting for a target cell
+
+  const parse = (s) => new Date(s + 'T12:00:00');
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+  const byId = (id) => household.people.find((p) => p.id === id) || { name: id, color: '#475569' };
+  const kind = (c) => c.mode === 'pool' ? 'extra' : c.frequency === 'one_time' ? 'once'
+    : c.mode === 'shared' ? 'rot' : 'daily';
+  const movable = (c, day) => edit && c.mode !== 'pool' && (c.status === 'open' || c.status === 'rejected')
+    && day >= week.today;
+
+  async function load() {
+    const r = await api(`/api/chores/week?days=7${start ? '&start=' + start : ''}`);
+    if (!r.ok) { toast('Couldn’t load the chart.'); return; }
+    week = r.data;
+    start = week.start;        // the hub starts at today when no start is given
+    render();
+  }
+
+  function chip(c, day) {
+    const b = el('div', `chip ${kind(c)}` + (['done', 'approved'].includes(c.status) ? ' done' : ''));
+    b.append(el('span', 'n', c.name));
+    if (c.status === 'approved') b.append(el('span', 'st', '✓✓'));
+    else if (c.status === 'done') b.append(el('span', 'st', '✓'));
+    if (movable(c, day)) {
+      b.classList.add('movable');
+      b.dataset.id = c.id;
+      enableDrag(b, c, day);
+    }
+    return b;
+  }
+
+  function render() {
+    document.body.classList.toggle('edit', edit);
+    const kids = week.kids;
+    const g = document.getElementById('grid');
+    g.style.setProperty('--kids', kids.length);
+    g.replaceChildren();
+    const hrow = el('div', 'hrow');
+    hrow.append(el('div', 'hcell', ''));
+    for (const k of kids) {
+      const p = byId(k);
+      const h = el('div', 'hcell');
+      const av = el('span', 'avatar', p.name.charAt(0)); av.style.background = p.color;
+      h.append(av, el('span', '', p.name));
+      hrow.append(h);
+    }
+    g.append(hrow);
+    for (const d of week.days) {
+      const row = el('div', 'drow' + (d.date < week.today ? ' past' : '') + (d.date === week.today ? ' today' : ''));
+      const dc = el('div', 'dcell');
+      dc.append(el('div', 'dow', parse(d.date).toLocaleDateString([], { weekday: 'short' }).toUpperCase()),
+                el('div', 'num', String(parse(d.date).getDate())));
+      row.append(dc);
+      if (!d.planned) {
+        row.append(el('div', 'unplanned', 'Not planned yet — chores are set two weeks ahead.'));
+        g.append(row); continue;
+      }
+      for (const k of kids) {
+        const info = d.kids[k];
+        const cell = el('div', 'cell' + (info.away ? ' away' : ''));
+        cell.dataset.kid = k; cell.dataset.day = d.date;
+        if (info.away) cell.append(el('span', 'awaynote', 'Away'));
+        for (const c of info.chores) cell.append(chip(c, d.date));
+        if (edit && d.date >= week.today) {
+          const a = el('button', 'awaybtn' + (info.away ? ' on' : ''), info.away ? 'Away ✓' : 'Away');
+          a.type = 'button';
+          a.addEventListener('click', (ev) => { ev.stopPropagation(); setAway(k, d.date, !info.away); });
+          cell.append(a);
+          cell.addEventListener('click', () => { if (picked) moveTo(picked, k, d.date); });
+        }
+        row.append(cell);
+      }
+      g.append(row);
+    }
+    const last = week.days[week.days.length - 1].date;
+    document.getElementById('range').textContent =
+      `${parse(week.days[0].date).toLocaleDateString([], { month: 'short', day: 'numeric' })} – ` +
+      `${parse(last).toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+    const hint = document.getElementById('hint');
+    hint.hidden = !edit;
+    hint.textContent = 'Drag a chore to another kid or day — or tap it, then tap where it should go. Done chores stay put.';
+  }
+
+  // ------------------------------------------------------------- editing
+  async function moveTo(c, kid, day) {
+    picked = null;
+    document.querySelectorAll('.chip.picked').forEach((n) => n.classList.remove('picked'));
+    const r = await api(`/api/chores/assignments/${c.id}/move`,
+      { method: 'POST', body: { person: kid, day }, parent: true });
+    if (!r.ok && !r.cancelled) toast((r.data && r.data.detail) || 'Couldn’t move that.');
+    else if (r.ok) toast(`${c.name} → ${byId(kid).name}, ${parse(day).toLocaleDateString([], { weekday: 'long' })}`);
+    load();
+  }
+
+  async function setAway(kid, day, away) {
+    const r = await api(`/api/chores/away/${encodeURIComponent(kid)}/${day}?away=${away}`,
+      { method: 'PUT', parent: true });
+    if (!r.ok && !r.cancelled) toast((r.data && r.data.detail) || 'Couldn’t change that.');
+    load();
+  }
+
+  // Pointer drag (works with touch, where HTML drag-and-drop doesn't). A short tap
+  // picks the chip instead, for tap-then-tap moving.
+  function enableDrag(node, c) {
+    node.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      const x0 = ev.clientX, y0 = ev.clientY;
+      let ghost = null, over = null;
+      const moveH = (e) => {
+        if (!ghost && Math.hypot(e.clientX - x0, e.clientY - y0) < 12) return;
+        if (!ghost) {
+          ghost = node.cloneNode(true); ghost.classList.add('ghost');
+          ghost.style.width = node.offsetWidth + 'px';
+          document.body.append(ghost);
+        }
+        ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px';
+        const cell = document.elementFromPoint(e.clientX, e.clientY);
+        const target = cell && cell.closest('.cell[data-kid]');
+        if (over && over !== target) over.classList.remove('drop');
+        over = target && target.dataset.day >= week.today ? target : null;
+        if (over) over.classList.add('drop');
+      };
+      const upH = (e) => {
+        document.removeEventListener('pointermove', moveH);
+        document.removeEventListener('pointerup', upH);
+        document.removeEventListener('pointercancel', upH);
+        if (ghost) {
+          ghost.remove();
+          if (over) { over.classList.remove('drop'); moveTo(c, over.dataset.kid, over.dataset.day); }
+          return;
+        }
+        if (e.type === 'pointercancel') return;
+        // a tap: pick (or unpick) this chip
+        const same = picked && picked.id === c.id;
+        document.querySelectorAll('.chip.picked').forEach((n) => n.classList.remove('picked'));
+        picked = same ? null : c;
+        if (picked) { node.classList.add('picked'); toast(`Now tap where “${c.name}” should go`); }
+      };
+      document.addEventListener('pointermove', moveH);
+      document.addEventListener('pointerup', upH);
+      document.addEventListener('pointercancel', upH);
+    });
+    node.addEventListener('click', (ev) => ev.stopPropagation());   // don't count as a cell tap
+  }
+
+  document.getElementById('prev').addEventListener('click', () => { start = addDays(start, -7); load(); });
+  document.getElementById('next').addEventListener('click', () => { start = addDays(start, 7); load(); });
+  document.getElementById('thisweek').addEventListener('click', () => { start = week.today; load(); });
+
+  (async () => {
+    const h = await api('/api/household');
+    if (h.ok) household = h.data;
+    if (edit) {
+      document.getElementById('back').href = 'parent.html';
+      if (!Hub.getSession() && !(await Hub.unlock())) edit = false;   // no pattern: just look
+    }
+    load();
+  })();
+  setInterval(() => { if (!picked && !document.querySelector('.ghost')) load(); }, 60 * 1000);
+</script>
+</body>
+</html>

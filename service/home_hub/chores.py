@@ -44,7 +44,9 @@ REJECT_REOPENS = True  # a rejected chore goes back to open for a redo
 # rotating (shared) chores, then the everyday chores everyone has, then claimed extras.
 CHORE_ORDER = ("CASE WHEN c.assignment = 'pool' THEN 3 WHEN c.frequency = 'one_time' THEN 0"
                " WHEN c.assignment = 'shared' THEN 1 ELSE 2 END")
-EXTRAS_NEED_APPROVAL = True  # extras unlock once today's chores are approved, not just checked off
+EXTRAS_NEED_APPROVAL = True
+PLAN_AHEAD_DAYS = 7     # days planned ahead (today included), so the week chart is real
+PLAN_MAX_DAYS = 14      # how far ahead a parent can look (and plan) in the week chart  # extras unlock once today's chores are approved, not just checked off
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chores (
@@ -227,8 +229,9 @@ class ChoreEngine:
             if POST_POOL_ON_CREATE:
                 self._post(chore_id)
             return chore_id
-        # Days already planned get the new chore too (e.g. added mid-morning).
-        for row in self.db.execute("SELECT day FROM planned_days").fetchall():
+        # Days already planned get the new chore too (e.g. added mid-morning), in order
+        # so a shared chore's rotation runs forward through the week.
+        for row in self.db.execute("SELECT day FROM planned_days ORDER BY day").fetchall():
             d = date.fromisoformat(row["day"])
             if d >= self.today():
                 self._plan_chore(self._chore(chore_id), d)
@@ -308,10 +311,37 @@ class ChoreEngine:
         )
 
     def set_away(self, person: str, day: date, away: bool = True) -> None:
+        """Mark a kid away (or back). Days already planned are updated: away drops their
+        open everyday chores and passes their rotating ones to the next kid in line;
+        back gives them their everyday chores again."""
+        d = day.isoformat()
+        planned = day >= self.today() and self.db.execute(
+            "SELECT 1 FROM planned_days WHERE day = ?", (d,)).fetchone()
         if away:
-            self.db.execute("INSERT OR IGNORE INTO away VALUES (?, ?)", (person, day.isoformat()))
+            self.db.execute("INSERT OR IGNORE INTO away VALUES (?, ?)", (person, d))
+            if not planned:
+                return
+            for a in self.db.execute(
+                "SELECT a.id, a.chore_id, c.assignment FROM assignments a JOIN chores c"
+                " ON c.id = a.chore_id WHERE a.person = ? AND a.day = ? AND a.status = 'open'"
+                " AND c.assignment != 'pool'", (person, d)).fetchall():
+                if a["assignment"] == "fixed":
+                    self.db.execute("DELETE FROM assignments WHERE id = ?", (a["id"],))
+                    continue
+                members = self._members(self._chore(a["chore_id"]))
+                i = members.index(person) if person in members else -1
+                order = members[i + 1:] + members[:i + 1]
+                nxt = next((m for m in order if m != person and not self._is_away(m, day)), None)
+                if nxt is None:
+                    self.db.execute("DELETE FROM assignments WHERE id = ?", (a["id"],))
+                else:
+                    self.db.execute("UPDATE assignments SET person = ? WHERE id = ?", (nxt, a["id"]))
         else:
-            self.db.execute("DELETE FROM away WHERE person = ? AND day = ?", (person, day.isoformat()))
+            self.db.execute("DELETE FROM away WHERE person = ? AND day = ?", (person, d))
+            if planned:
+                for c in self.db.execute(
+                    "SELECT * FROM chores WHERE active = 1 AND assignment = 'fixed'").fetchall():
+                    self._plan_chore(c, day)  # idempotent per kid
 
     def chores(self) -> list[dict]:
         rows = self.db.execute("SELECT * FROM chores WHERE active = 1 ORDER BY id").fetchall()
@@ -443,11 +473,77 @@ class ChoreEngine:
         )
 
     def refresh(self, today: date) -> None:
-        """Close the past, plan today and tomorrow. Called lazily; no cron needed."""
+        """Close the past, plan the days ahead. Called lazily; no cron needed."""
         self._clear_removed()  # also heals chores removed before this fix
         self.close_days_before(today)
-        self.plan_day(today)
-        self.plan_day(today + timedelta(days=1))
+        self.plan_through(today + timedelta(days=PLAN_AHEAD_DAYS - 1))
+
+    def plan_through(self, last: date) -> None:
+        """Plan every day from today to `last` (capped), in order so rotations run forward."""
+        today = self.today()
+        last = min(last, today + timedelta(days=PLAN_MAX_DAYS - 1))
+        d = today
+        while d <= last:
+            self.plan_day(d)
+            d += timedelta(days=1)
+
+    # ------------------------------------------------------------- week chart
+
+    def week(self, start: date, days: int = 7) -> dict:
+        """Who has what, day by day: {date: {kid: [chores]}} plus who's away.
+        Future days inside the planning window are planned first, so they're real."""
+        end = start + timedelta(days=days - 1)
+        self.plan_through(end)
+        rows = self._rows(
+            "a.day BETWEEN ? AND ? AND c.assignment != 'pool' AND a.person IS NOT NULL"
+            " AND a.status != 'expired'", (start.isoformat(), end.isoformat()))
+        claimed = self._rows(  # extras show on the day they were claimed
+            "c.assignment = 'pool' AND a.person IS NOT NULL AND substr(a.claimed_at, 1, 10)"
+            " BETWEEN ? AND ?", (start.isoformat(), end.isoformat()))
+        for r in claimed:
+            r["day"] = r["claimed_at"][:10]
+        grid: dict[str, dict[str, list]] = {}
+        planned_upto = self.today() + timedelta(days=PLAN_MAX_DAYS - 1)
+        for i in range(days):
+            d = (start + timedelta(days=i)).isoformat()
+            grid[d] = {k: [] for k in self.roster.kids}
+        for r in rows + claimed:
+            if r["day"] in grid and r["person"] in grid[r["day"]]:
+                grid[r["day"]][r["person"]].append(r)
+        away = {(r["person"], r["day"]) for r in self.db.execute(
+            "SELECT person, day FROM away WHERE day BETWEEN ? AND ?",
+            (start.isoformat(), end.isoformat()))}
+        return {
+            "start": start.isoformat(), "today": self.today().isoformat(),
+            "kids": list(self.roster.kids),
+            "days": [{"date": d, "planned": date.fromisoformat(d) <= planned_upto,
+                      "kids": {k: {"chores": grid[d][k], "away": (k, d) in away}
+                               for k in self.roster.kids}} for d in grid],
+        }
+
+    def move(self, assignment_id: int, person: str, day: date) -> None:
+        """A parent moves a chore to another kid and/or day (drag and drop)."""
+        a = self._assignment(assignment_id)
+        if a is None:
+            raise ChoreError("That chore isn't there anymore.")
+        if a["mode"] == "pool":
+            raise ChoreError("Extras are claimed by the kids, not moved.")
+        if a["status"] not in ("open", "rejected"):
+            raise ChoreError("That one's already done — it can't move.")
+        today = self.today()
+        if date.fromisoformat(a["day"]) < today or day < today:
+            raise ChoreError("Only today and later can change.")
+        if day > today + timedelta(days=PLAN_MAX_DAYS - 1):
+            raise ChoreError("That's too far ahead to plan.")
+        if person not in self.roster.kids:
+            raise ChoreError("Chores go to kids.")
+        self.plan_through(day)
+        if self.db.execute(
+            "SELECT 1 FROM assignments WHERE chore_id = ? AND day = ? AND person = ? AND id != ?",
+            (a["chore_id"], day.isoformat(), person, assignment_id)).fetchone():
+            raise ChoreError(f"{a['name']} is already on that day for them.")
+        self.db.execute("UPDATE assignments SET person = ?, day = ? WHERE id = ?",
+                        (person, day.isoformat(), assignment_id))
 
     # ---------------------------------------------------------------- queries
 

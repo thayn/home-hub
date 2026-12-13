@@ -35,3 +35,5 @@ The design lives in the claude.ai project **Personal AI Assistant Home Screen**:
    - [x] The week's ingredients → Grocery (review, then one tap); assistant can
          plan dinners ("tacos on Tuesday") with Confirm
 9. [ ] Voice: Whisper benchmark on the mini PC, then mic in the UI
+- [x] Chore chart: who has what each day (planned a week ahead). Read-only from Home and
+      kid pages; in the parent area, drag chores between kids/days and mark kids away.
