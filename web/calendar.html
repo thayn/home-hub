@@ -59,8 +59,8 @@
   .cell .num { font-size: 20px; font-weight: 800; width: 36px; height: 36px; border-radius: 50%;
                display: flex; align-items: center; justify-content: center; }
   .cell.today .num { background: #18212B; color: #fff; }
-  .chip { display: flex; align-items: center; gap: 5px; font-size: 15px; font-weight: 600; white-space: nowrap;
-          overflow: hidden; text-overflow: ellipsis; border-radius: 6px; padding: 1px 4px; }
+  .chip { display: block; font-size: 15px; font-weight: 600; white-space: nowrap;
+          overflow: hidden; text-overflow: ellipsis; border-radius: 6px; padding: 2px 6px; }
   .chip i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
   .chip.allday { color: #fff; }
   .more { font-size: 15px; font-weight: 700; color: #4B5563; padding-left: 4px; }
@@ -215,6 +215,7 @@
   }
 
   function render() {
+    Hub.tintPage(active === 'family' ? null : colorOf([active]));
     const title = document.getElementById('title');
     const { start } = range();
     title.textContent = view === 'month'
@@ -258,8 +259,9 @@
       const MAX = 3;
       for (const e of evs.slice(0, evs.length > MAX ? MAX - 1 : MAX)) {
         const c = el('span', 'chip' + (e.all_day ? ' allday' : ''));
-        if (e.all_day) c.style.background = colorOf(e.people);
-        else { const dot = el('i'); dot.style.background = colorOf(e.people); c.append(dot); }
+        const col = colorOf(e.people);
+        if (e.all_day) c.style.background = col;
+        else { c.style.background = Hub.pastel(col, 0.22); c.style.borderLeft = `5px solid ${col}`; }
         c.append(document.createTextNode(e.title));
         cell.append(c);
       }
@@ -270,11 +272,9 @@
   }
 
   function eventRow(e) {
-    const b = el('button', 'ev'); b.type = 'button';
-    const bar = el('span', 'b'); bar.style.background = colorOf(e.people);
-    const what = el('span', 'what');
-    what.append(el('div', 'title', e.title), el('div', 'who', whoOf(e.people) + (e.location ? ` · ${e.location}` : '')));
-    b.append(el('span', 't', e.all_day ? 'All day' : fmtTime(e.start)), bar, what);
+    const b = Hub.tile({ tag: 'button', time: e.all_day ? 'All day' : fmtTime(e.start), title: e.title,
+      sub: whoOf(e.people) + (e.location ? ` · ${e.location}` : ''), color: colorOf(e.people),
+      people: e.people.map(byId).filter(Boolean) });
     b.addEventListener('click', () => showEvent(e));
     return b;
   }

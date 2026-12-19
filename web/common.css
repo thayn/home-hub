@@ -1,11 +1,40 @@
 /* Shared styles for every hub page. Sized for a 1080 px-wide portrait panel. */
 * { box-sizing: border-box; }
-body { margin: 0; background: #F2F4F6; color: #18212B;
+/* A warm page, not a cold grey one; a person's view tints it (see Hub.pastel). */
+body { margin: 0; background: #F6F1E9; color: #18212B; transition: background-color .3s;
        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 main { width: 1080px; min-height: 100vh; margin: 0 auto; padding: 56px 56px 48px;
        display: flex; flex-direction: column; gap: 24px; }
 button { font: inherit; cursor: pointer; }
-.card { background: #fff; border-radius: 28px; padding: 32px 40px; }
+.card { background: #fff; border-radius: 28px; padding: 32px 40px; box-shadow: 0 1px 3px rgba(80, 60, 30, .07); }
+
+/* Two-tone card: a coloured header band over a white body. Set --band / --band-ink. */
+.card.banded { padding-top: 0; overflow: hidden; }
+.card.banded > h2, .card.banded > .band { margin: 0 -40px 20px; padding: 22px 40px 18px;
+  background: var(--band); color: var(--band-ink); }
+.card.banded > .band h2 { margin: 0; color: var(--band-ink); }
+.card.banded > h2 small, .card.banded > h2 a, .card.banded > .band small { color: var(--band-ink); opacity: .85; }
+
+/* Two-tone event tile: the person's colour holds the time, a soft tint holds the rest.
+   Set --c (colour) and --p (pastel) on the tile. */
+.tile { display: flex; border-radius: 20px; overflow: hidden; margin-top: 12px; min-height: 84px;
+        width: 100%; border: 0; padding: 0; text-align: left; color: #18212B; font: inherit; }
+.tile .tl { width: 150px; flex: none; background: var(--c); color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.25); font-size: 24px; font-weight: 800;
+            display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 10px; }
+.tile .tr { flex: 1; min-width: 0; background: var(--p); padding: 14px 22px; display: flex; align-items: center; gap: 14px; }
+.tile .tw { flex: 1; min-width: 0; }
+.tile .tt { font-size: 28px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .ts { font-size: 19px; color: #374151; margin-top: 2px; }
+.tile.small { min-height: 0; margin-top: 8px; border-radius: 14px; }
+.tile.small .tl { width: 128px; font-size: 19px; padding: 8px; }
+.tile.small .tr { padding: 8px 16px; }
+.tile.small .tt { font-size: 23px; font-weight: 600; }
+.badges { display: flex; flex: none; }
+.badges .bd { width: 38px; height: 38px; border-radius: 50%; color: #fff; font-size: 17px; font-weight: 800;
+              display: flex; align-items: center; justify-content: center; border: 3px solid var(--p, #fff);
+              margin-left: -8px; }
+.badges .bd:first-child { margin-left: 0; }
+.tile.small .badges .bd { width: 30px; height: 30px; font-size: 14px; }
 .card h2 { margin: 0 0 8px; font-size: 32px; font-weight: 800;
            display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
 .card h2 small { font-size: 22px; font-weight: 600; color: #4B5563; }
