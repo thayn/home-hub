@@ -16,6 +16,7 @@ IMAGE_NAME = re.compile(r"^[0-9a-f]{16}\.jpg$")
 
 class Find(BaseModel):
     query: str = Field(min_length=1, max_length=500)  # words, or a link to one recipe
+    more: bool = False  # carry on with the same topic (scrolling)
 
 
 class Save(BaseModel):
@@ -56,8 +57,8 @@ async def find(body: Find, request: Request) -> dict:
     q = body.query.strip()
     try:
         if re.match(r"^https?://", q, re.IGNORECASE):
-            return {"results": [await finder.from_link(q)]}
-        return {"results": await finder.find(q)}
+            return {"results": [await finder.from_link(q)], "more": False}
+        return await finder.find_page(q, more=body.more)
     except RecipeError as exc:
         raise HTTPException(422, str(exc)) from exc
     except Exception as exc:

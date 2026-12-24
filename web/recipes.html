@@ -82,6 +82,9 @@
                      background: #fff; font: inherit; font-size: 21px; font-weight: 700; color: #18212B; }
   .plandays button .was { display: block; font-size: 15px; font-weight: 500; color: #6B7280; }
   [hidden] { display: none !important; }
+  .more { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px 0 6px; }
+  .more button { font: inherit; font-size: 22px; font-weight: 700; padding: 14px 30px;
+                 border-radius: 999px; border: 2px solid #d9d2c5; background: #fff; color: inherit; }
 </style>
 </head>
 <body>
@@ -118,6 +121,10 @@
     <h2>From the web</h2>
     <p class="status" id="findstatus" role="status"></p>
     <div class="grid" id="found"></div>
+    <div class="more" id="more" hidden>
+      <button type="button" id="morebtn">More recipes</button>
+      <p class="status" id="morestatus" role="status"></p>
+    </div>
   </section>
 </main>
 
@@ -223,6 +230,7 @@
     if (!document.getElementById('q').value.trim()) {   // cleared: drop old web results
       document.getElementById('find-card').hidden = true;
       document.getElementById('found').replaceChildren();
+      Object.assign(web, { query: '', more: false, busy: false, run: web.run + 1 });
     }
   });
 
@@ -296,26 +304,78 @@
     if (canFind) searchWeb(query);          // tier 2: the web, underneath
   });
 
+  // Web results come a page at a time; scrolling to the bottom loads the next.
+  const web = { query: '', shown: new Set(), more: false, busy: false, run: 0 };
+
+  function addFound(results) {
+    const found = document.getElementById('found');
+    let added = 0;
+    for (const p of results) {
+      if (web.shown.has(p.id)) continue;
+      web.shown.add(p.id);
+      if (p.saved && !isLink(web.query)) continue;     // already in "Saved", above
+      const sb = saveButton(p);
+      found.append(tile(p, { saveBtn: sb, onOpen: () => show(p, { preview: p, button: sb }) }));
+      added++;
+    }
+    return added;
+  }
+
+  function moreState(text = '') {
+    document.getElementById('more').hidden = !web.more && !text;
+    document.getElementById('morebtn').hidden = !web.more || web.busy;
+    document.getElementById('morestatus').textContent = text;
+  }
+
   async function searchWeb(query) {
     const btn = document.getElementById('findbtn');
     const card = document.getElementById('find-card');
     const status = document.getElementById('findstatus');
-    const found = document.getElementById('found');
-    card.hidden = false;
-    btn.disabled = true; found.replaceChildren();
+    const run = ++web.run;
+    Object.assign(web, { query, shown: new Set(), more: false, busy: true });
+    card.hidden = false; moreState();
+    btn.disabled = true; document.getElementById('found').replaceChildren();
     status.textContent = isLink(query) ? 'Reading that page…' : 'Searching recipe sites…';
     const r = await api('/api/recipes/find', { method: 'POST', body: { query } });
-    btn.disabled = false;
+    if (run !== web.run) return;                       // a newer search took over
+    btn.disabled = false; web.busy = false;
     if (!r.ok) { status.textContent = (r.data && r.data.detail) || 'Couldn’t search right now.'; return; }
-    const results = isLink(query) ? r.data.results : r.data.results.filter((p) => !p.saved);
-    status.textContent = results.length ? ''
+    web.more = !!r.data.more;
+    const added = addFound(r.data.results);
+    status.textContent = added ? ''
       : r.data.results.length ? 'Those are all saved already — see above.'
       : 'No recipes found online. Try different words?';
-    for (const p of results) {
-      const sb = saveButton(p);
-      found.append(tile(p, { saveBtn: sb, onOpen: () => show(p, { preview: p, button: sb }) }));
-    }
+    moreState();
+    if (!added && web.more) loadMore();                // all saved: try the next page
   }
+
+  async function loadMore() {
+    if (!web.more || web.busy || !web.query) return;
+    const run = web.run;
+    web.busy = true; moreState('Finding more recipes…');
+    const r = await api('/api/recipes/find', { method: 'POST', body: { query: web.query, more: true } });
+    if (run !== web.run) return;
+    web.busy = false;
+    if (!r.ok) { moreState(); document.getElementById('morestatus').textContent = 'Couldn’t load more.'; return; }
+    web.more = !!r.data.more;
+    const added = addFound(r.data.results);
+    moreState(web.more ? '' : 'That’s everything we found.');
+    if (!added && web.more) loadMore();
+  }
+
+  document.getElementById('morebtn').addEventListener('click', loadMore);
+  // Only after a scroll: the tall panel can show a whole page at once, and loading by
+  // itself would spend every search. Without scrolling, the button is there.
+  let nearPending = false;
+  document.addEventListener('scroll', () => {
+    if (nearPending) return;
+    nearPending = true;
+    requestAnimationFrame(() => {
+      nearPending = false;
+      const m = document.getElementById('more');
+      if (!m.hidden && m.getBoundingClientRect().top < innerHeight + 500) loadMore();
+    });
+  }, { capture: true, passive: true });
 
   // ---------------------------------------------------------------- sheet
   function show(r, { saved = false, preview = null, button = null } = {}) {
