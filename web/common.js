@@ -368,5 +368,56 @@ const Hub = (() => {
   }
 
   document.addEventListener('DOMContentLoaded', renderPill);
-  return { el, money, pay, api, unlock, lock, getSession, toast, attachVoice };
+  // ---- Colour. People's colours come from household.toml; these make the soft
+  // versions used for tiles and page tints (opaque, so stacked tints don't muddy).
+  function rgb(hex) {
+    const n = parseInt(String(hex || '#475569').replace('#', ''), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function pastel(hex, strength = 0.2) {   // the colour mixed into white
+    const [r, g, b] = rgb(hex);
+    const m = (c) => Math.round(255 - (255 - c) * strength);
+    return `rgb(${m(r)}, ${m(g)}, ${m(b)})`;
+  }
+  // Initial badges for who an event is for: [{name, color}], "All" when empty.
+  function badges(people, familyColor = '#475569') {
+    const box = el('span', 'badges');
+    const list = people.length ? people.slice(0, 4) : [{ name: 'All', color: familyColor, all: true }];
+    for (const p of list) {
+      const b = el('span', 'bd', p.all ? 'All' : (p.name || '?').charAt(0).toUpperCase());
+      if (p.all) b.style.fontSize = '12px';
+      b.style.background = p.color;
+      box.append(b);
+    }
+    return box;
+  }
+  // A two-tone event tile.
+  // One person: their colour and its tint. Several: the time block is striped in each
+  // person's colour over a neutral tint, so a shared event doesn't read as one person's.
+  function tile({ time, title, sub, color, people = [], small = false, tag = 'div' }) {
+    const t = el(tag, 'tile' + (small ? ' small' : ''));
+    if (tag === 'button') t.type = 'button';
+    if (people.length > 1) {
+      const cols = people.slice(0, 4).map((p) => p.color);
+      const step = 100 / cols.length;
+      t.style.setProperty('--c', `linear-gradient(to bottom, ${cols.map((c, i) =>
+        `${c} ${i * step}%, ${c} ${(i + 1) * step}%`).join(', ')})`);
+      t.style.setProperty('--p', '#F1ECE4');
+    } else {
+      t.style.setProperty('--c', color);
+      t.style.setProperty('--p', pastel(color, 0.2));
+    }
+    const r = el('span', 'tr'), w = el('span', 'tw');
+    w.append(el('div', 'tt', title));
+    if (sub) w.append(el('div', 'ts', sub));
+    r.append(w, badges(people));
+    t.append(el('span', 'tl', time), r);
+    return t;
+  }
+  // A person's view tints the page; the family view keeps it warm and neutral.
+  function tintPage(color) {
+    document.body.style.backgroundColor = color ? pastel(color, 0.14) : '';
+  }
+
+  return { el, money, pay, api, unlock, lock, getSession, toast, attachVoice, pastel, badges, tile, tintPage };
 })();

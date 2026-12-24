@@ -9,7 +9,7 @@
 <style>
   /* Framework-free on purpose: the kitchen panel has 2 GB RAM. */
   * { box-sizing: border-box; }
-  body { margin: 0; background: #F2F4F6; color: #18212B;
+  body { margin: 0; background: #F6F1E9; transition: background-color .3s; color: #18212B;
          font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   main { width: 1080px; min-height: 100vh; margin: 0 auto; padding: 56px 56px 48px;
          display: flex; flex-direction: column; gap: 28px; }
@@ -48,6 +48,11 @@
   .mtime { width: 124px; flex: none; font-weight: 600; color: #374151; white-space: nowrap; }
   .shop-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
   .shop-head h2 { flex: 1; }
+  #shop { padding-top: 0; overflow: hidden; }
+  #shop > .shop-head.band { margin: 0 -40px 20px; padding: 18px 40px; background: #DCFCE7; }
+  #shop > .shop-head.band h2 { margin: 0; color: #166534; }
+  .reclink small { color: inherit !important; opacity: .8; }
+  .reclink .go { color: inherit !important; }
   .togglechecked { min-height: 48px; padding: 0 20px; border-radius: 24px; border: 2px solid #E5E7EB;
                    background: #fff; font-size: 20px; font-weight: 700; color: #374151; }
   .togglechecked[aria-pressed="true"] { background: #F3F4F6; }
@@ -173,7 +178,7 @@
     <div class="voice-level" id="asklevel" hidden><div></div></div>
   </section>
 
-  <section class="card">
+  <section class="card banded" style="--band:#CCFBF1;--band-ink:#115E59">
     <h2>Today <span><small id="count"></small><a class="callink" id="cal-add" href="calendar.html?add=1">＋ Add</a><a class="callink" id="cal-today" href="calendar.html">Calendar →</a></span></h2>
     <p class="calwarn" id="calwarn" hidden></p>
     <div id="today"><p class="muted">Loading…</p></div>
@@ -181,17 +186,17 @@
 
   <section class="card tonight" id="tonight" hidden></section>
 
-  <section class="card" id="approvals" hidden>
+  <section class="card banded" id="approvals" hidden style="--band:#FCE7F3;--band-ink:#9D174D">
     <h2>Waiting for a parent <small id="ap-count"></small></h2>
     <div id="ap-list"></div>
   </section>
 
-  <section class="card">
+  <section class="card banded" style="--band:#E0E7FF;--band-ink:#3730A3">
     <h2>Next few days <a class="callink" id="cal-week" href="calendar.html?view=week">Calendar →</a></h2>
     <div id="upcoming"></div>
   </section>
   <section class="card" id="shop" hidden>
-    <div class="shop-head"><h2>Shopping</h2>
+    <div class="shop-head band"><h2>Shopping</h2>
       <button class="togglechecked" id="togglechecked" type="button" aria-pressed="false"></button></div>
     <div class="chips" id="chips" role="group" aria-label="Store"></div>
     <form class="add" id="addform" autocomplete="off">
@@ -202,11 +207,11 @@
     <div id="items"></div>
   </section>
 
-  <a class="card reclink" id="chorelink" href="chores.html">
+  <a class="card reclink" id="chorelink" href="chores.html" style="background:#EDE9FE;color:#5B21B6">
     <span>Chore chart<small>who has what this week</small></span><span class="go">Open →</span>
   </a>
 
-  <a class="card reclink" id="reclink" href="recipes.html">
+  <a class="card reclink" id="reclink" href="recipes.html" style="background:#FFEDD5;color:#9A3412">
     <span>Recipes<small id="reccount"></small></span><span class="go">Open →</span>
   </a>
 </main>
@@ -278,6 +283,7 @@
     const kid = Boolean(p && p.role === 'child');
     document.getElementById('shop').hidden = lists.length === 0 || kid;
     document.getElementById('reclink').hidden = kid;
+    Hub.tintPage(active === 'family' ? null : (byId(active) || {}).color);
     renderTonight();
   }
 
@@ -380,12 +386,8 @@
     document.getElementById('count').textContent = evs.length === 1 ? '1 event' : `${evs.length} events`;
     if (!evs.length) today.append(el('p', 'muted', 'Nothing on the calendar today.'));
     for (const e of evs) {
-      const row = el('div', 'event');
-      const bar = el('div', 'bar'); bar.style.background = colorOf(e.people);
-      const what = el('div', 'what');
-      what.append(el('div', 'title', e.title), el('div', 'who', whoOf(e.people)));
-      row.append(el('div', 'time', e.all_day ? 'All day' : fmtTime(e.start)), bar, what);
-      today.append(row);
+      today.append(Hub.tile({ time: e.all_day ? 'All day' : fmtTime(e.start), title: e.title,
+        sub: whoOf(e.people), color: colorOf(e.people), people: e.people.map(byId).filter(Boolean) }));
     }
 
     for (const d of days.slice(1)) {
@@ -396,10 +398,8 @@
       const list = d.events.filter(visible);
       if (!list.length) box.append(el('div', 'mini', 'Nothing yet'));
       for (const e of list) {
-        const m = el('div', 'mini');
-        const dot = el('span', 'dot'); dot.style.background = colorOf(e.people);
-        m.append(dot, el('span', 'mtime', e.all_day ? 'All day' : fmtTime(e.start)), el('span', '', e.title));
-        box.append(m);
+        box.append(Hub.tile({ time: e.all_day ? 'All day' : fmtTime(e.start), title: e.title,
+          color: colorOf(e.people), people: e.people.map(byId).filter(Boolean), small: true }));
       }
       up.append(box);
     }

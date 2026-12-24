@@ -46,10 +46,12 @@
           font-size: 18px; font-weight: 700; line-height: 1.2; color: #18212B; border: 2px solid transparent;
           touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; }
   .chip .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-  .chip.once { background: #FEF3C7; }
-  .chip.rot { background: #CCFBF1; }
-  .chip.daily { background: #F3F4F6; }
-  .chip.extra { background: #E0E7FF; }
+  /* White chips on each kid's tinted column; the coloured edge says what kind of chore. */
+  .chip { background: #fff; border-left-width: 7px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .chip.once { border-left-color: #F59E0B; }
+  .chip.rot { border-left-color: #14B8A6; }
+  .chip.daily { border-left-color: #94A3B8; }
+  .chip.extra { border-left-color: #6366F1; }
   .chip.done .n { text-decoration: line-through; color: #4B5563; }
   .chip .st { flex: none; font-size: 16px; }
   .edit .chip.movable { cursor: grab; border-color: rgba(24,33,43,.12); }
@@ -87,10 +89,10 @@
   <div class="sub">
     <span id="range"></span>
     <span class="legend">
-      <span><i style="background:#FEF3C7"></i>One-time</span>
-      <span><i style="background:#CCFBF1"></i>Rotating</span>
-      <span><i style="background:#F3F4F6"></i>Everyday</span>
-      <span><i style="background:#E0E7FF"></i>Extra</span>
+      <span><i style="background:#F59E0B"></i>One-time</span>
+      <span><i style="background:#14B8A6"></i>Rotating</span>
+      <span><i style="background:#94A3B8"></i>Everyday</span>
+      <span><i style="background:#6366F1"></i>Extra</span>
     </span>
   </div>
   <p class="hint" id="hint" hidden></p>
@@ -153,6 +155,7 @@
     for (const k of kids) {
       const p = byId(k);
       const h = el('div', 'hcell');
+      h.style.background = Hub.pastel(p.color, 0.22);
       const av = el('span', 'avatar', p.name.charAt(0)); av.style.background = p.color;
       h.append(av, el('span', '', p.name));
       hrow.append(h);
@@ -171,6 +174,7 @@
       for (const k of kids) {
         const info = d.kids[k];
         const cell = el('div', 'cell' + (info.away ? ' away' : ''));
+        if (!info.away) cell.style.background = Hub.pastel(byId(k).color, 0.1);
         cell.dataset.kid = k; cell.dataset.day = d.date;
         if (info.away) cell.append(el('span', 'awaynote', 'Away'));
         for (const c of info.chores) cell.append(chip(c, d.date));
