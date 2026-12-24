@@ -39,6 +39,8 @@ IMAGE_MAX_PX = 1000  # longest side of a stored image
 PAGE_TEXT_CHARS = 14_000  # page text sent to Claude for prose recipes
 FETCH_TIMEOUT = 10.0
 MAX_PREVIEWS = 50  # search results remembered for Save
+MAX_SEARCHES = 3  # web searches per topic as you scroll, so scrolling can't run up the bill
+MAX_HUNTS = 8  # topics whose "load more" state is kept
 USER_AGENT = "Mozilla/5.0 (home-hub recipe cards; personal use)"
 SKIP_SITES = ("youtube.com", "youtu.be", "pinterest.", "facebook.com", "instagram.com",
               "tiktok.com", "reddit.com", "x.com", "twitter.com")
@@ -458,6 +460,19 @@ SEARCH_SYSTEM = (
 )
 
 
+@dataclass
+class _Hunt:
+    """One topic being scrolled: what's queued, what's been shown, how many searches."""
+
+    pending: list[tuple[str, str]] = field(default_factory=list)  # hits not yet read
+    ready: list[Recipe] = field(default_factory=list)  # cards read but not yet shown
+    seen: set[str] = field(default_factory=set)  # every URL found so far
+    searches: int = 0
+
+    def more(self) -> bool:
+        return bool(self.ready or self.pending or self.searches < MAX_SEARCHES)
+
+
 def preview(recipe: Recipe, pid: str, saved: bool) -> dict:
     d = asdict(recipe)
     d.pop("extras")
@@ -483,12 +498,17 @@ class RecipeFinder:
         self.want = want
         self.minimum = minimum
         self._previews: dict[str, tuple[Recipe, str]] = {}  # recent results, for Save
+        self._hunts: dict[str, _Hunt] = {}  # topic -> scroll state, newest last
 
-    async def _search(self, query: str) -> list[tuple[str, str]]:
+    async def _search(self, query: str, shown_sites: list[str] | None = None) -> list[tuple[str, str]]:
+        ask = f"Find recipes: {query}"
+        if shown_sites:  # scrolling for more: steer away from what we already have
+            ask = (f"Find more recipes: {query}. Use different wording and other sites than "
+                   f"these, which we already have: {', '.join(shown_sites[:12])}")
         resp = await self.client.messages.create(
             model=self.model, max_tokens=512, system=SEARCH_SYSTEM,
             tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 2}],
-            messages=[{"role": "user", "content": f"Find recipes: {query}"}],
+            messages=[{"role": "user", "content": ask}],
         )
         if self.on_usage:
             self.on_usage(getattr(resp, "usage", None))
@@ -516,12 +536,48 @@ class RecipeFinder:
             return None
 
     async def find(self, query: str) -> list[dict]:
+        return (await self.find_page(query))["results"]
+
+    async def find_page(self, query: str, more: bool = False) -> dict:
+        """The next few web recipes for a topic: {"results": [...], "more": bool}.
+
+        A new search starts the topic over. With more=True it carries on: first the
+        cards already read, then the rest of the hits, then a fresh search with other
+        wording, up to MAX_SEARCHES per topic. A URL is never shown twice.
+        """
         query = query.strip()[:200]
         if not query:
             raise RecipeError("What would you like to cook?")
-        hits = (await self._search(query))[:10]
-        if not hits:
-            return []
+        key = " ".join(query.lower().split())
+        hunt = self._hunts.pop(key, None) if more else None
+        hunt = hunt or _Hunt()
+        self._hunts[key] = hunt  # newest last
+        while len(self._hunts) > MAX_HUNTS:
+            self._hunts.pop(next(iter(self._hunts)))
+        out: list[Recipe] = []
+        searched = False
+        while len(out) < self.want:
+            if hunt.ready:
+                out.append(hunt.ready.pop(0))
+                continue
+            if not hunt.pending:
+                if hunt.searches >= MAX_SEARCHES or (searched and out):
+                    break  # one search per page, unless it found nothing to show
+                searched = True
+                sites = list(dict.fromkeys(site_of(u) for u in hunt.seen))
+                hits = [h for h in await self._search(query, sites) if h[0] not in hunt.seen]
+                hunt.searches += 1
+                if not hits:  # the web has nothing new on this
+                    hunt.searches = MAX_SEARCHES
+                    break
+                hunt.seen.update(u for u, _ in hits)
+                hunt.pending = hits[:10]
+            batch, hunt.pending = hunt.pending, []
+            hunt.ready.extend(await self._read(batch))
+        return {"results": [self._remember(r, "web") for r in out], "more": hunt.more()}
+
+    async def _read(self, hits: list[tuple[str, str]]) -> list[Recipe]:
+        """Cards from the pages' own recipe data; Claude reads prose only if that's short."""
         pages = await asyncio.gather(*(self._page(u) for u, _ in hits))
         cards: list[Recipe] = []
         prose: list[tuple[str, str, str]] = []
@@ -537,7 +593,7 @@ class RecipeFinder:
             need = prose[: self.want - len(cards)]
             more = await asyncio.gather(*(self._from_prose(u, t, h) for u, t, h in need))
             cards.extend(r for r in more if r)
-        return [self._remember(r, "web") for r in cards[: self.want]]
+        return cards
 
     def _remember(self, r: Recipe, origin: str) -> dict:
         pid = hashlib.sha1(r.source_url.encode()).hexdigest()[:12]

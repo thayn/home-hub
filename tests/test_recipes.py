@@ -11,6 +11,7 @@ import pytest
 import respx
 from home_hub import import_recipes, recipes
 from home_hub.recipes import (
+    MAX_SEARCHES,
     Fetcher,
     Page,
     Recipe,
@@ -345,3 +346,58 @@ def test_cards_carry_shopping_names(store):
                               "https://a.test/pie"), "blog", FakeFetcher()))
     assert r["shop"] == [None, "Carrots", "Ground lamb"]
     assert len(r["shop"]) == len(r["ingredients"])
+
+
+class PagedClaude(FakeClaude):
+    """Each web search returns the next batch of URLs."""
+
+    def __init__(self, batches):
+        super().__init__([])
+        self.batches = batches
+
+    async def create(self, **kw):
+        if any(t.get("name") == "web_search" for t in kw.get("tools", [])):
+            self.search_urls = self.batches.pop(0) if self.batches else []
+        return await super().create(**kw)
+
+
+def test_find_more_pages_through_hits_then_searches_again(store):
+    _row_factory(store)
+    first = [f"https://s{i}.test/r" for i in range(7)]
+    second = first[:2] + [f"https://t{i}.test/r" for i in range(4)]  # 2 repeats
+    pages = {u: ld(f"Soup {u}") for u in first + second}
+    claude = PagedClaude([first, second])
+    f = RecipeFinder(claude, "m", FakeFetcher(pages), store)
+
+    p1 = run(f.find_page("Soup"))
+    assert len(p1["results"]) == 5 and p1["more"] and len(claude.calls) == 1
+    p2 = run(f.find_page("soup ", more=True))  # same topic, any spacing or case
+    assert len(p2["results"]) == 5 and len(claude.calls) == 2  # 2 left over + new search
+    assert "s0.test" in claude.calls[1]["messages"][0]["content"]  # told what we have
+    shown = [r["source_url"] for r in p1["results"] + p2["results"]]
+    assert len(set(shown)) == 10  # never the same page twice
+    p3 = run(f.find_page("soup", more=True))
+    assert len(p3["results"]) == 1  # last new one; the third search finds nothing new
+    p4 = run(f.find_page("soup", more=True))
+    assert p4 == {"results": [], "more": False} and len(claude.calls) == 3
+
+
+def test_new_search_starts_the_topic_over(store):
+    _row_factory(store)
+    urls = [f"https://s{i}.test/r" for i in range(3)]
+    claude = PagedClaude([urls, urls])
+    f = RecipeFinder(claude, "m", FakeFetcher({u: ld("Stew") for u in urls}), store)
+    assert len(run(f.find_page("stew"))["results"]) == 3
+    assert len(run(f.find_page("stew"))["results"]) == 3  # not more=True: same results again
+
+
+def test_find_stops_after_max_searches(store):
+    _row_factory(store)
+    batches = [[f"https://b{n}x{i}.test/r" for i in range(2)] for n in range(9)]
+    pages = {u: ld("Pie") for b in batches for u in b}
+    claude = PagedClaude(batches)
+    f = RecipeFinder(claude, "m", FakeFetcher(pages), store)
+    p = run(f.find_page("pie"))
+    while p["more"]:
+        p = run(f.find_page("pie", more=True))
+    assert len(claude.calls) == MAX_SEARCHES
