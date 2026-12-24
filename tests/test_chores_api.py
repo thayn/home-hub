@@ -118,3 +118,17 @@ def test_week_is_open_but_moving_needs_a_parent(monkeypatch):
         bad = c.post(f"/api/chores/assignments/{aid}/move", json={"person": "dad", "day": tomorrow},
                      headers=dad)
         assert bad.status_code == 409
+
+
+def test_parent_can_remove_an_extra_from_the_library(monkeypatch):
+    with make_client(monkeypatch) as c:
+        dad = unlock(c)
+        r = c.post("/api/chores", headers=dad, json={
+            "name": "Wash car", "frequency": "one_time", "assignment": "pool",
+            "amount": 500, "pay_type": "money"})
+        assert r.status_code == 201, r.text
+        cid = r.json()["id"]
+        assert [x["name"] for x in c.get("/api/chores/pool").json()["pool"]] == ["Wash car"]
+        assert c.delete(f"/api/chores/{cid}").status_code == 401  # needs a parent
+        assert c.delete(f"/api/chores/{cid}", headers=dad).status_code == 200
+        assert c.get("/api/chores/pool").json()["pool"] == []
