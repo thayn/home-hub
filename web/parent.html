@@ -330,7 +330,7 @@
       row.append(n, el('span', `tag ${cls}`, label), el('span', x.pay_type === 'money' ? 'cash' : 'pts', pay(x)));
       if (x.state === 'library' || x.state === 'posted') {
         const posting = x.state === 'library';
-        const b = el('button', posting ? 'btn teal' : 'remove', posting ? 'Post' : 'Take down'); b.type = 'button';
+        const b = el('button', posting ? 'btn teal' : 'btn ghost', posting ? 'Post' : 'Take down'); b.type = 'button';
         b.addEventListener('click', async () => {
           const res = await api(`/api/chores/pool/${x.id}/post`, { method: posting ? 'POST' : 'DELETE', parent: true });
           if (res.cancelled) return;
@@ -340,6 +340,14 @@
         });
         row.append(b);
       }
+      // Remove from the library for good. A claim in progress is cleared; one a kid
+      // already finished stays until a parent approves or rejects it.
+      row.append(removeButton(async () => {
+        const res = await api(`/api/chores/${x.id}`, { method: 'DELETE', parent: true });
+        if (res.cancelled) return;
+        toast(res.ok ? `Removed: ${x.name}` : errMsg(res, 'Couldn’t remove that'));
+        loadExtras();
+      }));
       box.append(row);
     }
   }
