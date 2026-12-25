@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import httpx
@@ -401,3 +402,38 @@ def test_find_stops_after_max_searches(store):
     while p["more"]:
         p = run(f.find_page("pie", more=True))
     assert len(claude.calls) == MAX_SEARCHES
+
+
+# ------------------------------------------------------------- family recipes
+
+
+def test_add_family_recipe_from_toml(store, tmp_path):
+    from home_hub.add_recipe import add, load
+    from PIL import Image
+
+    _row_factory(store)
+    Image.new("RGB", (1600, 1200), (200, 150, 90)).save(tmp_path / "pancakes.png")
+    f = tmp_path / "pancakes.toml"
+    f.write_text('title = "Paper-thin Pancakes"\nimage = "pancakes.png"\n'
+                 'ingredients = ["3/4 cup flour", "4 eggs", "To serve:", "Strawberry jam"]\n'
+                 'steps = ["Mix.", "Cook both sides."]\nnotes = "Roll them up."\n')
+    recipe, image = load(f)
+    assert recipe.source_url == "family:paper-thin-pancakes" and recipe.site == "Family recipe"
+    card, new = run(add(store, FakeFetcher({}), recipe, image, tmp_path))
+    assert new and card["origin"] == "family" and card["ingredients"][2] == "To serve:"
+    assert card["image"] and len(list(store.image_dir.iterdir())) == 1
+    assert run(add(store, FakeFetcher({}), *load(f), tmp_path))[1] is False  # already there
+    f.write_text(f.read_text().replace("Roll them up.", "Roll them up tight."))
+    card, new = run(add(store, FakeFetcher({}), *load(f), tmp_path, replace=True))
+    assert new and card["notes"] == "Roll them up tight."
+    assert len(store.list()) == 1 and len(list(store.image_dir.iterdir())) == 1
+
+
+def test_family_recipe_needs_the_basics(tmp_path):
+    from home_hub.add_recipe import load
+
+    f = tmp_path / "r.toml"
+    f.write_text('title = "Toast"\ningredients = ["bread"]\n')
+    with pytest.raises(RecipeError, match="steps"):
+        load(f)
+    assert load(Path(__file__).parents[1] / "recipe.example.toml")[0].title
