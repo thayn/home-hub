@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS recipes (
     ingredients TEXT NOT NULL,         -- JSON list of strings
     steps       TEXT NOT NULL,         -- JSON list of strings
     notes       TEXT NOT NULL DEFAULT '',
-    origin      TEXT NOT NULL,         -- 'web' | 'link' | 'blog'
+    origin      TEXT NOT NULL,         -- 'web' | 'link' | 'blog' | 'family'
     added_at    TEXT NOT NULL
 );
 -- Pages an import already checked and found weren't recipes (so re-runs skip them).
@@ -430,17 +430,24 @@ class RecipeStore:
             jpeg = await asyncio.to_thread(_shrink, data)
         except Exception:  # noqa: BLE001 - a card without a picture is fine
             return None
-        name = hashlib.sha1(url.encode()).hexdigest()[:16] + ".jpg"
+        return self._write_image(jpeg, url.encode())
+
+    def _write_image(self, jpeg: bytes, key: bytes) -> str:
+        name = hashlib.sha1(key).hexdigest()[:16] + ".jpg"
         self.image_dir.mkdir(parents=True, exist_ok=True)
         (self.image_dir / name).write_bytes(jpeg)
         return name
 
-    async def save(self, recipe: Recipe, origin: str, fetcher: Fetcher) -> dict:
+    async def save(self, recipe: Recipe, origin: str, fetcher: Fetcher,
+                   image_jpeg: bytes | None = None) -> dict:
         existing = self.db.execute("SELECT id FROM recipes WHERE source_url = ?",
                                    (recipe.source_url,)).fetchone()
         if existing:
             return self.get(existing["id"])
-        image = await self._store_image(fetcher, recipe.image_url)
+        if image_jpeg:  # a picture we already have (a family recipe's own photo)
+            image = self._write_image(image_jpeg, image_jpeg)
+        else:
+            image = await self._store_image(fetcher, recipe.image_url)
         cur = self.db.execute(
             "INSERT INTO recipes (title, source_url, site, image, servings, total_time, ingredients,"
             " steps, notes, origin, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

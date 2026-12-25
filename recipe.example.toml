@@ -1,0 +1,26 @@
+# A family recipe for the hub. Add it in the container (as the hub user):
+#   .venv/bin/python -m home_hub.add_recipe my-recipe.toml
+# After editing the file, run it again with --replace.
+
+title = "Grandma's Oatmeal Cookies"
+servings = "3 dozen"            # optional
+time = "30 min"                 # optional
+# A web address, or a photo file next to this one ("cookies.jpg"). Optional.
+image = "https://example.com/cookies.jpg"
+
+ingredients = [
+  "1 cup butter, softened",
+  "1 cup brown sugar",
+  "2 eggs",
+  "3 cups rolled oats",
+  "To serve:",                  # a line ending in ":" shows as a small heading
+  "Cold milk",
+]
+
+steps = [
+  "Cream the butter and sugar.",
+  "Beat in the eggs, then stir in the oats.",
+  "Bake at 350°F for 10–12 minutes.",
+]
+
+notes = "Optional. Tips, who it came from, what to serve it with."
